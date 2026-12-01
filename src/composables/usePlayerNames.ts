@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { playersRepo } from '../db'
+import { getPrimaryNickname } from '../utils/player'
 
 export function usePlayerNames() {
   const playerNameMap = ref<Map<number, string>>(new Map())
@@ -12,8 +13,7 @@ export function usePlayerNames() {
     const all = await playersRepo.getAll()
     const map = new Map<number, string>()
     for (const p of all) {
-      const name = p.nicknames?.[p.primaryNickIndex ?? 0] || p.nicknames?.[0] || '#' + p.osuUid
-      map.set(p.osuUid, name)
+      map.set(p.osuUid, getPrimaryNickname(p))
     }
     playerNameMap.value = map
   }

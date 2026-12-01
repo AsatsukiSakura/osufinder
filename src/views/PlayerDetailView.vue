@@ -10,48 +10,83 @@
       </router-link>
     </div>
 
-    <div v-else>
-      <div class="detail-header">
-        <router-link to="/players/search" class="link-back">
+    <template v-else>
+      <div class="detail-header" :class="{ 'editor-container': isEditing }">
+        <button type="button" class="link-back" @click="goBack">
           <AppIcon name="arrow-left" :size="15" />
           <span>返回列表</span>
-        </router-link>
+        </button>
         <div class="detail-actions">
-          <button v-if="!isEditing" class="btn btn-secondary btn-sm" @click="refreshOsuData" :disabled="refreshingOsu">
+          <button v-if="!isEditing" type="button" class="btn btn-secondary btn-sm" @click="refreshOsuData" :disabled="refreshingOsu">
             <AppIcon name="refresh" :size="15" />
-            <span>{{ refreshingOsu ? '刷新中...' : 'osu!' }}</span>
+            <span>{{ refreshingOsu ? '刷新中...' : '同步 osu!' }}</span>
           </button>
-          <button v-if="!isEditing" class="btn btn-primary btn-sm" @click="startEdit">
+          <button v-if="!isEditing" type="button" class="btn btn-primary btn-sm" @click="startEdit">
             <AppIcon name="edit" :size="15" />
-            <span>编辑</span>
+            <span>编辑档案</span>
           </button>
-          <button v-if="isEditing" class="btn btn-secondary btn-sm" @click="cancelEdit">取消</button>
+          <button v-if="isEditing" type="button" class="btn btn-secondary btn-sm" @click="cancelEdit">取消</button>
         </div>
       </div>
 
       <div v-if="!isEditing" class="profile-card">
-        <!-- 头像 + 主名称 -->
-        <div class="profile-top">
-          <div class="profile-avatar-wrap">
-            <img
-              class="profile-avatar"
-              :src="avatarUrl"
-              :alt="primaryName(player)"
-              @error="avatarFailed = true"
-            />
-            <div v-if="avatarFailed" class="avatar-fallback">
-              <span class="avatar-fallback-icon">?</span>
+        <!-- 档案头图区 -->
+        <div class="profile-banner">
+          <div class="profile-top">
+            <div class="profile-avatar-wrap">
+              <img
+                v-if="!avatarFailed"
+                class="profile-avatar"
+                :src="avatarUrl"
+                :alt="getPrimaryNickname(player)"
+                @error="avatarFailed = true"
+              />
+              <div v-else class="avatar-fallback">
+                <span class="avatar-fallback-icon">{{ avatarInitial(player) }}</span>
+              </div>
+            </div>
+            <div class="profile-headline">
+              <h1 class="profile-name">{{ getPrimaryNickname(player) }}</h1>
+              <div class="profile-badges">
+                <button
+                  type="button"
+                  class="copy-pill"
+                  title="点击复制 UID"
+                  @click="copyText(String(player.osuUid), 'UID')"
+                >
+                  <span>#{{ player.osuUid }}</span>
+                  <AppIcon name="copy" :size="12" class="copy-pill__icon" />
+                </button>
+                <a
+                  class="osu-link-pill"
+                  :href="'https://osu.ppy.sh/users/' + player.osuUid"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <span>osu! 主页</span>
+                  <AppIcon name="external" :size="12" />
+                </a>
+              </div>
             </div>
           </div>
-          <div class="profile-headline">
-            <h1 class="profile-name">{{ primaryName(player) }}</h1>
-            <span class="profile-uid-tag">#{{ player.osuUid }}</span>
-            <a
-              class="osu-link"
-              :href="'https://osu.ppy.sh/users/' + player.osuUid"
-              target="_blank"
-              rel="noopener noreferrer"
-            >osu! 主页</a>
+
+          <div class="profile-stats">
+            <div class="profile-stat">
+              <span class="profile-stat__label">称呼</span>
+              <span class="profile-stat__value">{{ player.nicknames?.length || 0 }}</span>
+            </div>
+            <div class="profile-stat">
+              <span class="profile-stat__label">事迹</span>
+              <span class="profile-stat__value">{{ player.records?.length || 0 }}</span>
+            </div>
+            <div class="profile-stat">
+              <span class="profile-stat__label">参赛</span>
+              <span class="profile-stat__value">{{ tournaments.length }}</span>
+            </div>
+            <div class="profile-stat">
+              <span class="profile-stat__label">最近更新</span>
+              <span class="profile-stat__value profile-stat__value--date">{{ formatDate(player.updatedAt) || '-' }}</span>
+            </div>
           </div>
         </div>
 
@@ -68,16 +103,28 @@
           </div>
         </div>
 
-        <!-- 联系方式 -->
+        <!-- 联系方式（支持点击复制） -->
         <div v-if="hasContacts" class="profile-section">
-          <h3 class="section-title">联系方式</h3>
+          <h3 class="section-title">联系方式 <span class="section-hint">点击胶囊可复制</span></h3>
           <div class="contacts-grid">
             <template v-for="item in contactList" :key="item.type">
               <div v-if="item.values.length" class="contact-block">
-                <span class="contact-icon">{{ item.icon }}</span>
-                <span class="contact-label">{{ item.label }}</span>
+                <div class="contact-head">
+                  <span class="contact-icon"><AppIcon :name="item.icon" :size="15" /></span>
+                  <span class="contact-label">{{ item.label }}</span>
+                </div>
                 <div class="contact-values">
-                  <span v-for="v in item.values" :key="v" class="contact-val">{{ v }}</span>
+                  <button
+                    v-for="v in item.values"
+                    :key="v"
+                    type="button"
+                    class="copy-pill"
+                    :title="`点击复制${item.label}`"
+                    @click="copyText(v, item.label)"
+                  >
+                    <span>{{ v }}</span>
+                    <AppIcon name="copy" :size="12" class="copy-pill__icon" />
+                  </button>
                 </div>
               </div>
             </template>
@@ -86,7 +133,7 @@
 
         <!-- 记录 -->
         <div v-if="player.records && player.records.length" class="profile-section">
-          <h3 class="section-title">记录 ({{ player.records.length }})</h3>
+          <h3 class="section-title">事迹记录 ({{ player.records.length }})</h3>
           <div class="records-list">
             <div v-for="r in player.records" :key="r.id" class="detail-record" :class="'detail-record--' + r.level">
               <span class="record-level-tag">{{ getLevelLabel(r.level) }}</span>
@@ -115,13 +162,14 @@
         </div>
       </div>
 
-      <PlayerEditor
-        v-else
-        :player="player"
-        @saved="onSaved"
-        @deleted="onDeleted"
-      />
-    </div>
+      <div v-else class="editor-container">
+        <PlayerEditor
+          :player="player"
+          @saved="onSaved"
+          @deleted="onDeleted"
+        />
+      </div>
+    </template>
   </div>
 </template>
 
@@ -132,8 +180,11 @@ import { playersRepo, tournamentRepo } from '../db'
 import PlayerEditor from '../components/PlayerEditor.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { showToast } from '../composables/useToast'
+import { copyText } from '../utils/clipboard'
+import { formatDate } from '../utils/format'
 import { getLevelLabel } from '../utils/level'
-import { hasAnyContact } from '../utils/player'
+import { CONTACT_FIELDS, getPrimaryNickname, hasAnyContact } from '../utils/player'
+import { getPodiumBgClass } from '../utils/rank'
 import { fetchOsuUser } from '../api/osu'
 import type { Player, Tournament, Team } from '../types'
 
@@ -147,6 +198,8 @@ const avatarFailed = ref(false)
 const tournaments = ref<Tournament[]>([])
 const refreshingOsu = ref(false)
 
+let loadSeq = 0
+
 const avatarUrl = computed(() => {
   if (!player.value?.osuUid) return ''
   return `https://a.ppy.sh/${player.value.osuUid}`
@@ -154,29 +207,34 @@ const avatarUrl = computed(() => {
 
 const hasContacts = computed(() => hasAnyContact(player.value))
 
-const contactList = computed(() => [
-  { type: 'qq',      icon: '📮', label: 'QQ',      values: player.value?.contacts?.qq || [] },
-  { type: 'bili',    icon: '📺', label: 'B站',      values: player.value?.contacts?.bili || [] },
-  { type: 'discord', icon: '💬', label: 'Discord',  values: player.value?.contacts?.discord || [] },
-  { type: 'twitter', icon: '🐦', label: 'Twitter',  values: player.value?.contacts?.twitter || [] },
-])
+const contactList = computed(() =>
+  CONTACT_FIELDS.map((field) => ({
+    ...field,
+    values: player.value?.contacts?.[field.type] || []
+  }))
+)
 
-function primaryName(p: Player): string {
-  return p.nicknames?.[p.primaryNickIndex ?? 0] || p.nicknames?.[0] || '#' + p.osuUid
+function avatarInitial(p: Player): string {
+  const name = getPrimaryNickname(p)
+  return name ? name[0].toUpperCase() : p.osuUid ? String(p.osuUid)[0] : '?'
 }
 
 function getPlayerTeams(t: Tournament): Team[] {
   const uid = Number(route.params.osuUid)
-  return (t.teams || []).filter(team =>
-    (team.members || []).includes(uid)
-  )
+  return (t.teams || []).filter((team) => (team.members || []).includes(uid))
 }
 
 function rankBadgeClass(rank: string): string {
-  if (rank === '#1') return 'th-rank--gold'
-  if (rank === '#2') return 'th-rank--silver'
-  if (rank === '#3') return 'th-rank--bronze'
-  return 'th-rank--default'
+  return getPodiumBgClass(rank) || 'th-rank--default'
+}
+
+function goBack() {
+  const back = window.history.state?.back
+  if (typeof back === 'string' && back.startsWith('/players/search')) {
+    router.back()
+  } else {
+    router.push('/players/search')
+  }
 }
 
 function startEdit() { isEditing.value = true }
@@ -192,17 +250,16 @@ async function refreshOsuData() {
       showToast('未能在 osu! 找到该玩家', 'error')
       return
     }
-    // 如果 osu! 用户名不在当前昵称列表中，则添加
-    const nicks = p.nicknames || []
-    if (!nicks.some(n => n.toLowerCase() === user.username.toLowerCase())) {
-      nicks.push(user.username)
+    const existingNicks = p.nicknames || []
+    if (!existingNicks.some((n) => n.toLowerCase() === user.username.toLowerCase())) {
+      const nextNicks = [...existingNicks, user.username]
       await playersRepo.update(p.osuUid, {
-        nicknames: nicks,
+        nicknames: nextNicks,
         primaryNickIndex: p.primaryNickIndex,
         contacts: p.contacts,
         records: p.records
       })
-      player.value = { ...p, nicknames: [...nicks] }
+      player.value = { ...p, nicknames: nextNicks }
       showToast(`已添加 osu! 用户名：${user.username}`, 'success')
     } else {
       showToast(`osu! 用户名「${user.username}」已在称呼列表中`, 'info')
@@ -234,21 +291,37 @@ watch(
 )
 
 async function loadPlayer() {
+  const seq = ++loadSeq
   loading.value = true
   avatarFailed.value = false
   try {
     const uid = Number(route.params.osuUid)
-    if (!uid) { loading.value = false; return }
-    player.value = (await playersRepo.getByOsuUid(uid)) ?? null
-    if (player.value) {
-      tournaments.value = await tournamentRepo.findByPlayerOsuUid(uid)
+    if (!uid) {
+      if (seq === loadSeq) {
+        player.value = null
+        tournaments.value = []
+      }
+      return
+    }
+    const loadedPlayer = (await playersRepo.getByOsuUid(uid)) ?? null
+    if (seq !== loadSeq) return
+    player.value = loadedPlayer
+    if (loadedPlayer) {
+      const history = await tournamentRepo.findByPlayerOsuUid(uid)
+      if (seq !== loadSeq) return
+      tournaments.value = history
+    } else {
+      tournaments.value = []
     }
   } catch (err) {
+    if (seq !== loadSeq) return
     console.error('加载玩家详情失败:', err)
     player.value = null
     tournaments.value = []
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 </script>
@@ -260,63 +333,55 @@ async function loadPlayer() {
   gap: 18px;
 }
 
-.link-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .detail-actions {
   display: flex;
   gap: 8px;
 }
 
-.detail-actions .btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-/* ---- 卡片主体 ---- */
+/* ---- 档案主体 ---- */
 .profile-card {
   position: relative;
+  overflow: hidden;
   background: var(--bg-card);
-  border: 1px solid var(--border-divider);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
   padding: 28px;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-card), var(--surface-highlight);
   display: flex;
   flex-direction: column;
-  gap: var(--font-size-2xl);
-  animation: rise-in 0.32s ease both;
+  gap: 22px;
+  animation: rise-in 0.28s ease both;
 }
 
 .profile-card::before {
   content: '';
   position: absolute;
   inset: 0 0 auto 0;
-  height: 4px;
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  height: 3px;
   background: var(--gradient-primary);
-  opacity: 0.85;
 }
 
-/* ---- 头像 + 名称区 ---- */
+.profile-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 .profile-top {
   display: flex;
   align-items: center;
-  gap: var(--font-size-2xl);
+  gap: 20px;
 }
 
 .profile-avatar-wrap {
   position: relative;
-  width: 116px;
-  height: 116px;
+  width: 96px;
+  height: 96px;
   flex-shrink: 0;
   border-radius: 50%;
   overflow: hidden;
   background: var(--bg-item);
-  box-shadow: 0 10px 30px rgba(255, 102, 170, 0.28), 0 0 0 3px var(--bg-card), 0 0 0 4px var(--brand-pink);
+  box-shadow: 0 8px 24px rgba(244, 63, 142, 0.22), 0 0 0 3px var(--bg-card), 0 0 0 4px var(--brand-pink);
 }
 
 .profile-avatar {
@@ -332,8 +397,8 @@ async function loadPlayer() {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, var(--btn-primary-start), var(--btn-primary-end));
-  color: var(--text-on-primary);
+  background: var(--gradient-primary);
+  color: #ffffff;
 }
 
 .avatar-fallback-icon {
@@ -344,111 +409,160 @@ async function loadPlayer() {
 .profile-headline {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
   min-width: 0;
 }
 
 .profile-name {
   font-size: var(--font-size-3xl);
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
-  line-height: 1.3;
+  line-height: 1.2;
   word-break: break-word;
   margin: 0;
 }
 
-.profile-uid-tag {
-  display: inline-block;
-  align-self: flex-start;
-  font-size: var(--font-size-sm);
+.profile-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.osu-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-item);
+  color: var(--brand-pink);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.osu-link-pill:hover {
+  border-color: var(--brand-pink);
+  background: var(--brand-pink-soft);
+}
+
+/* ---- 概览指标条 ---- */
+.profile-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.profile-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 14px;
+  background: var(--bg-item);
+  border: 1px solid var(--border-divider);
+  border-radius: var(--radius-md);
+}
+
+.profile-stat__label {
+  font-size: var(--font-size-tiny);
   font-weight: 600;
   color: var(--text-muted);
-  background: var(--bg-chip);
-  padding: 2px 10px;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-family-mono);
 }
 
-.osu-link {
-  display: inline-block;
-  align-self: flex-start;
+.profile-stat__value {
+  font-size: var(--font-size-lg);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-stat__value--date {
   font-size: var(--font-size-sm);
-  color: var(--border-focus);
-  text-decoration: none;
-  padding: 2px 0;
-  transition: opacity 0.15s;
+  font-family: var(--font-family-mono);
+  padding-top: 3px;
 }
-
-.osu-link:hover { opacity: 0.8; }
 
 /* ---- 分区 ---- */
 .profile-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding-top: 18px;
   border-top: 1px solid var(--border-divider);
 }
 
 .section-title {
-  font-size: var(--font-size-sm);
-  font-weight: 600;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
   color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.06em;
   margin: 0;
+}
+
+.section-hint {
+  font-size: var(--font-size-tiny);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-faint);
 }
 
 /* ---- 昵称标签 ---- */
 .nick-tag--primary {
   color: var(--text-on-primary);
-  background: linear-gradient(135deg, var(--btn-primary-start), var(--btn-primary-end));
+  background: var(--gradient-primary);
+  border-color: transparent;
   font-weight: 600;
 }
 
 /* ---- 联系方式 ---- */
 .contacts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 10px;
 }
 
 .contact-block {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
   gap: 8px;
-  padding: 10px 14px;
+  padding: 12px 14px;
   background: var(--bg-item);
+  border: 1px solid var(--border-divider);
   border-radius: var(--radius-md);
 }
 
+.contact-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .contact-icon {
-  font-size: var(--font-size-lg);
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
   flex-shrink: 0;
-  line-height: 1;
 }
 
 .contact-label {
   font-size: var(--font-size-xs);
   font-weight: 600;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  flex-shrink: 0;
-  padding-top: 2px;
 }
 
 .contact-values {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.contact-val {
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-  color: var(--text-primary);
-  font-family: var(--font-family-mono);
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* ---- 记录 ---- */
@@ -457,36 +571,37 @@ async function loadPlayer() {
 }
 
 .detail-record {
-  display: block;
-  padding: 10px 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
   background: var(--bg-item);
   border-radius: var(--radius-md);
+  border: 1px solid var(--border-divider);
   border-left: 3px solid var(--border-default);
 }
 
-.detail-record--green  { border-left-color: var(--color-level-green); background: rgba(34, 197, 94, 0.08); }
-.detail-record--yellow { border-left-color: var(--color-level-yellow); background: rgba(234, 179, 8, 0.08); }
-.detail-record--red    { border-left-color: var(--color-level-red); background: rgba(239, 68, 68, 0.08); }
+.detail-record--green  { border-left-color: var(--color-level-green); background: rgba(22, 163, 74, 0.08); }
+.detail-record--yellow { border-left-color: var(--color-level-yellow); background: rgba(217, 119, 6, 0.09); }
+.detail-record--red    { border-left-color: var(--color-level-red); background: rgba(220, 38, 38, 0.09); }
 
 .record-level-tag {
-  display: inline-block;
+  flex-shrink: 0;
   font-size: var(--font-size-xs);
   font-weight: 600;
   padding: 2px 8px;
   border-radius: 6px;
   white-space: nowrap;
-  margin-right: 8px;
-  vertical-align: top;
 }
 
-.detail-record--green  .record-level-tag { background: rgba(34, 197, 94, 0.15); color: var(--color-level-green); }
-.detail-record--yellow .record-level-tag { background: rgba(234, 179, 8, 0.15); color: var(--color-level-yellow); }
-.detail-record--red    .record-level-tag { background: rgba(239, 68, 68, 0.15); color: var(--color-level-red); }
+.detail-record--green  .record-level-tag { background: rgba(22, 163, 74, 0.16); color: var(--color-level-green); }
+.detail-record--yellow .record-level-tag { background: rgba(217, 119, 6, 0.16); color: var(--color-level-yellow); }
+.detail-record--red    .record-level-tag { background: rgba(220, 38, 38, 0.16); color: var(--color-level-red); }
 
 .record-text {
   font-size: var(--font-size-base);
-  color: var(--text-secondary);
-  line-height: 1.5;
+  color: var(--text-primary);
+  line-height: 1.55;
   word-break: break-word;
 }
 
@@ -499,15 +614,18 @@ async function loadPlayer() {
 
 .tournament-history-item {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
   background: var(--bg-item);
+  border: 1px solid var(--border-divider);
   border-radius: var(--radius-md);
 }
 
 .th-tournament {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   text-decoration: none;
@@ -515,7 +633,7 @@ async function loadPlayer() {
 }
 
 .th-tournament:hover .th-name {
-  color: var(--border-focus);
+  color: var(--brand-pink);
   text-decoration: underline;
 }
 
@@ -527,10 +645,11 @@ async function loadPlayer() {
 
 .th-edition {
   font-size: var(--font-size-xs);
-  color: var(--text-muted);
-  padding: 1px 8px;
-  background: var(--bg-chip);
-  border-radius: 6px;
+  color: var(--brand-pink);
+  padding: 2px 8px;
+  background: var(--brand-pink-soft);
+  border-radius: 999px;
+  font-weight: 600;
 }
 
 .th-teams {
@@ -543,8 +662,9 @@ async function loadPlayer() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
+  padding: 4px 10px;
   background: var(--bg-card);
+  border: 1px solid var(--border-divider);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
@@ -552,6 +672,7 @@ async function loadPlayer() {
 
 .th-rank {
   font-weight: 700;
+  font-family: var(--font-family-mono);
   font-size: var(--font-size-xs);
   padding: 1px 6px;
   border-radius: 6px;
@@ -562,16 +683,22 @@ async function loadPlayer() {
   color: var(--text-muted);
 }
 
-.th-rank--gold {
-  background: linear-gradient(135deg, var(--podium-gold-start), var(--podium-gold-end));
-  color: var(--podium-gold-text);
-}
-.th-rank--silver {
-  background: linear-gradient(135deg, var(--podium-silver-start), var(--podium-silver-end));
-  color: var(--podium-silver-text);
-}
-.th-rank--bronze {
-  background: linear-gradient(135deg, var(--podium-bronze-start), var(--podium-bronze-end));
-  color: var(--podium-bronze-text);
+@media (max-width: 640px) {
+  .profile-card {
+    padding: 20px 18px;
+  }
+  .profile-top {
+    gap: 14px;
+  }
+  .profile-avatar-wrap {
+    width: 72px;
+    height: 72px;
+  }
+  .profile-name {
+    font-size: var(--font-size-2xl);
+  }
+  .profile-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

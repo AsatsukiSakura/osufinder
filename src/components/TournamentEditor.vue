@@ -2,7 +2,7 @@
   <EditorShell
     :is-edit="isEdit"
     edit-label="编辑赛事"
-    add-label="添加赛事"
+    add-label="创建赛事"
     :last-updated="lastUpdated"
     @save="handleSave"
     @delete="() => remove(props.tournament?.id)"
@@ -11,14 +11,16 @@
       <slot name="actions" />
     </template>
 
-    <div class="field-group">
-      <label class="field-label">赛事名称 <span class="required">*</span></label>
-      <input v-model="form.name" class="input" placeholder="请输入赛事名称" />
-    </div>
+    <div class="meta-grid">
+      <div class="field-group">
+        <label class="field-label">赛事名称 <span class="required">*</span></label>
+        <input v-model="form.name" class="input" placeholder="请输入赛事名称" />
+      </div>
 
-    <div class="field-group">
-      <label class="field-label">届次</label>
-      <input v-model="form.edition" class="input" placeholder="如：第3届、2024夏季赛 等" />
+      <div class="field-group">
+        <label class="field-label">届次</label>
+        <input v-model="form.edition" class="input" placeholder="如：第3届、2024夏季赛 等" />
+      </div>
     </div>
 
     <!-- 规模/赛制模块 -->
@@ -27,14 +29,14 @@
       <div class="size-row">
         <div class="size-field">
           <span class="size-label">队伍人数 (ts)</span>
-          <input v-model.number="form.ts" type="number" class="input size-input" min="1"/>
+          <input v-model.number="form.ts" type="number" class="input size-input" min="1" />
         </div>
         <div class="size-field">
           <span class="size-label">上场人数 (ms)</span>
-          <input v-model.number="form.ms" type="number" class="input size-input" min="1" :max="form.ts"/>
+          <input v-model.number="form.ms" type="number" class="input size-input" min="1" :max="form.ts" />
         </div>
       </div>
-      <p v-if="form.ts > 0 && form.ms > form.ts" class="hint" style="color: var(--color-level-red)">✗ 上场人数不能超过队伍人数</p>
+      <p v-if="form.ts > 0 && form.ms > form.ts" class="hint size-error">上场人数不能超过队伍人数</p>
       <p v-else-if="form.ts > 0 && form.ms > 0" class="hint muted">{{ form.ts }}v{{ form.ms }} 赛制</p>
     </div>
 
@@ -44,7 +46,10 @@
     <!-- 队伍管理 -->
     <div class="field-group">
       <div class="records-label-row">
-        <label class="field-label">🏆 参赛队伍</label>
+        <label class="field-label field-label--icon">
+          <AppIcon name="trophy" :size="15" />
+          <span>参赛队伍</span>
+        </label>
         <button type="button" class="btn-add-record" @click="addTeam">+ 添加队伍</button>
       </div>
 
@@ -55,6 +60,7 @@
             v-if="editingIndex === i"
             :team="team"
             :index="i"
+            :all-players="allPlayers"
             @save="(data) => updateTeam(i, data)"
             @cancel="editingIndex = -1"
           />
@@ -69,7 +75,7 @@
               <button
                 type="button"
                 class="rank-picker-btn"
-                :class="rankClass(team.rank)"
+                :class="getPodiumBgClass(team.rank)"
                 @click="toggleRankPicker(i)"
               >
                 <span>{{ team.rank || '未设置' }}</span>
@@ -103,6 +109,7 @@
       <TeamEditor
         v-if="showNewTeam"
         :index="form.teams.length"
+        :all-players="allPlayers"
         @save="confirmNewTeam"
         @cancel="showNewTeam = false"
       />
@@ -111,16 +118,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, onMounted, onBeforeUnmount } from 'vue'
-import { tournamentRepo } from '../db'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { playersRepo, tournamentRepo, type TournamentInput } from '../db'
 import { useEditor } from '../composables/useEditor'
 import { useEntityCrud } from '../composables/useEntityCrud'
 import { showToast } from '../composables/useToast'
-import { usePlayerNames } from '../composables/usePlayerNames'
+import { DEFAULT_RANK_SET, formatRankRange, getPodiumBgClass, getPodiumTierForRange } from '../utils/rank'
+import AppIcon from './AppIcon.vue'
 import EditorShell from './EditorShell.vue'
 import TeamEditor from './TeamEditor.vue'
 import RankSetEditor from './RankSetEditor.vue'
-import type { Tournament, RankSetItem } from '../types'
+import type { Player, RankSetItem, Tournament } from '../types'
 
 interface FormTeam {
   _id: string
@@ -135,54 +143,35 @@ const emit = defineEmits<{
   (e: 'deleted'): void
 }>()
 
-const { isEdit, lastUpdated, refreshLastUpdated } = useEditor(props.tournament)
-const { loadPlayerNames } = usePlayerNames()
+const { isEdit, lastUpdated, refreshLastUpdated } = useEditor(() => props.tournament)
+const allPlayers = ref<Player[]>([])
 
-const { save, remove } = useEntityCrud(tournamentRepo, {
-  isEdit, emit, label: '这场赛事', refreshLastUpdated
+const { save, remove } = useEntityCrud<TournamentInput, TournamentInput, number>(tournamentRepo, {
+  isEdit,
+  emit,
+  label: '这场赛事',
+  refreshLastUpdated
 })
-
-// 名次集合 → 下拉选项
-function rankItemDisplay(item: RankSetItem): string {
-  return item.l === item.r ? `#${item.l}` : `#${item.l}~#${item.r}`
-}
 
 const rankOptions = computed(() => {
   const sorted = [...form.rankSet].sort((a, b) => a.l - b.l)
-  return sorted.map(item => {
-    const value = rankItemDisplay(item)
+  return sorted.map((item) => {
+    const value = formatRankRange(item)
+    const tier = getPodiumTierForRange(item)
     return {
       value,
       label: value,
-      class: item.l === 1 && item.r === 1 ? 'rank-picker-opt--gold'
-          : item.l === 2 && item.r === 2 ? 'rank-picker-opt--silver'
-          : item.l === 3 && item.r === 3 ? 'rank-picker-opt--bronze'
-          : 'rank-picker-opt--range'
+      class: tier ? `rank-picker-opt--${tier}` : 'rank-picker-opt--range'
     }
   })
 })
 
-function rankClass(rank: string): string {
-  if (rank === '#1') return 'rank-picker-btn--gold'
-  if (rank === '#2') return 'rank-picker-btn--silver'
-  if (rank === '#3') return 'rank-picker-btn--bronze'
-  return ''
-}
-
-// 默认名次集合（单败：1, 2, 3~4, 5~8, 9~16）
-const DEFAULT_RANK_SET: RankSetItem[] = [
-  { l: 1, r: 1 }, { l: 2, r: 2 }, { l: 3, r: 3 }, { l: 4, r: 4 }, { l: 5, r: 6 }
-]
-
-// 历史数据兼容：匹配 rankSet 中的有效值
 function normalizeRank(raw: string | undefined, rankSet: RankSetItem[]): string {
   if (!raw) return ''
   const sorted = [...rankSet].sort((a, b) => a.l - b.l)
-  const match = sorted.find(opt => rankItemDisplay(opt) === raw)
+  const match = sorted.find((opt) => formatRankRange(opt) === raw)
   return match ? raw : ''
 }
-
-const initialRankSet = (props.tournament?.rankSet?.length ? props.tournament.rankSet : DEFAULT_RANK_SET).map(s => ({ ...s }))
 
 let teamIdCounter = Date.now()
 const form = reactive<{
@@ -193,24 +182,57 @@ const form = reactive<{
   rankSet: RankSetItem[]
   teams: FormTeam[]
 }>({
-  name: props.tournament?.name || '',
-  edition: props.tournament?.edition || '',
-  ts: props.tournament?.ts || 0,
-  ms: props.tournament?.ms || 0,
-  rankSet: initialRankSet,
-  teams: (props.tournament?.teams || []).map(t => ({
-    _id: t._id || 't' + (teamIdCounter++),
-    name: t.name || '',
-    members: ((t.members || []) as (number | { osuUid: number })[]).map(m =>
-      typeof m === 'object' ? Number(m.osuUid) : Number(m)
-    ).filter(uid => uid > 0),
-    rank: normalizeRank(t.rank, initialRankSet)
-  }))
+  name: '',
+  edition: '',
+  ts: 0,
+  ms: 0,
+  rankSet: [],
+  teams: []
 })
 
 const editingIndex = ref(-1)
 const showNewTeam = ref(false)
 const openRankPicker = ref(-1)
+
+function syncFromProps(tournament: Tournament | null | undefined) {
+  const initialRankSet = (tournament?.rankSet?.length ? tournament.rankSet : DEFAULT_RANK_SET).map((s) => ({ ...s }))
+  form.name = tournament?.name || ''
+  form.edition = tournament?.edition || ''
+  form.ts = tournament?.ts || 0
+  form.ms = tournament?.ms || 0
+  form.rankSet = initialRankSet
+  form.teams = (tournament?.teams || []).map((t) => ({
+    _id: t._id || 't' + (teamIdCounter++),
+    name: t.name || '',
+    members: ((t.members || []) as (number | { osuUid: number })[]).map((m) =>
+      typeof m === 'object' ? Number(m.osuUid) : Number(m)
+    ).filter((uid) => uid > 0),
+    rank: normalizeRank(t.rank, initialRankSet)
+  }))
+  editingIndex.value = -1
+  showNewTeam.value = false
+  openRankPicker.value = -1
+}
+
+watch(() => props.tournament, syncFromProps, { immediate: true })
+
+watch(
+  () => form.rankSet,
+  (nextSet) => {
+    const valid = new Set(nextSet.map(formatRankRange))
+    let cleared = 0
+    for (const team of form.teams) {
+      if (team.rank && !valid.has(team.rank)) {
+        team.rank = ''
+        cleared++
+      }
+    }
+    if (cleared > 0) {
+      showToast(`已同步清除 ${cleared} 支队伍失效的名次`, 'info')
+    }
+  },
+  { deep: true }
+)
 
 function toggleRankPicker(i: number) {
   openRankPicker.value = openRankPicker.value === i ? -1 : i
@@ -232,14 +254,14 @@ function updateTeam(i: number, data: { name: string; members: number[] }) {
 }
 function removeTeam(i: number) { form.teams.splice(i, 1) }
 
-function buildData() {
+function buildData(): TournamentInput {
   return {
     name: form.name,
     edition: form.edition,
     ts: form.ts || 0,
     ms: form.ms || 0,
-    rankSet: form.rankSet.map(s => ({ l: s.l, r: s.r })),
-    teams: form.teams.map(t => ({
+    rankSet: form.rankSet.map((s) => ({ l: s.l, r: s.r })),
+    teams: form.teams.map((t) => ({
       _id: t._id,
       name: t.name.trim(),
       members: [...t.members],
@@ -248,28 +270,32 @@ function buildData() {
   }
 }
 
-async function handleSave() {
-  if (!form.name.trim()) return showToast('请填写赛事名称', 'error')
-  if (form.ts > 0 && form.ms > form.ts) return showToast('ms 不能 > ts', 'error')
+function validateForm(): string | undefined {
+  if (!form.name.trim()) return '请填写赛事名称'
+  if (form.ts > 0 && form.ms > form.ts) return '上场人数不能超过队伍人数'
 
-  // 队伍校验：名称非空且不重复
   const teamNames = new Set<string>()
   for (const team of form.teams) {
     const name = team.name.trim()
-    if (!name) return showToast('存在未命名的队伍，请补全或删除', 'error')
-    if (teamNames.has(name)) return showToast(`队伍名称「${name}」重复`, 'error')
+    if (!name) return '存在未命名的队伍，请补全或删除'
+    if (teamNames.has(name)) return `队伍名称「${name}」重复`
     teamNames.add(name)
   }
 
-  // 检查名次集合是否有效
   const sorted = [...form.rankSet].sort((a, b) => a.l - b.l)
   for (let i = 1; i < sorted.length; i++) {
     if (sorted[i].l <= sorted[i - 1].r) {
-      return showToast(`名次区间「${rankItemDisplay(sorted[i - 1])}」与「${rankItemDisplay(sorted[i])}」重叠`, 'error')
+      return `名次区间「${formatRankRange(sorted[i - 1])}」与「${formatRankRange(sorted[i])}」重叠`
     }
   }
+}
 
-  await save({ buildData, id: props.tournament?.id })
+async function handleSave() {
+  await save({
+    buildData,
+    validate: validateForm,
+    id: props.tournament?.id
+  })
 }
 
 function onDocClick(e: MouseEvent) {
@@ -279,14 +305,106 @@ function onDocClick(e: MouseEvent) {
   }
 }
 
-onMounted(() => {
-  loadPlayerNames()
+onMounted(async () => {
   document.addEventListener('click', onDocClick)
+  allPlayers.value = await playersRepo.getAll()
 })
 onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 </script>
 
 <style scoped>
+.meta-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 640px) {
+  .meta-grid {
+    grid-template-columns: 1.4fr 1fr;
+  }
+}
+
+.field-label--icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.size-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.size-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  max-width: 140px;
+}
+
+.size-label {
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.size-input {
+  width: 100%;
+  padding: 10px 12px;
+  font-size: var(--font-size-base);
+  text-align: center;
+}
+
+.size-error {
+  color: var(--color-level-red);
+}
+
+.teams-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.team-card-compact {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg-item);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+}
+
+.team-compact-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 120px;
+}
+
+.team-compact-name {
+  font-weight: 600;
+  font-size: var(--font-size-base);
+  color: var(--text-primary);
+}
+
+.team-compact-meta {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.team-compact-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 /* 名次选择器 */
 .rank-picker {
   position: relative;
@@ -297,17 +415,17 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 90px;
-  padding: 6px 12px;
-  font-size: var(--font-size-sm);
-  font-weight: 600;
+  min-width: 92px;
+  padding: 6px 11px;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  font-family: var(--font-family-mono);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
-  background: var(--bg-input);
+  background: var(--bg-card);
   color: var(--text-primary);
   cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s;
-  font-family: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .rank-picker-btn:hover {
@@ -316,9 +434,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 .rank-picker-arrow {
   font-size: var(--font-size-xs);
-  color: var(--text-muted);
+  color: currentColor;
+  opacity: 0.7;
   margin-left: auto;
-  transition: transform 0.15s;
 }
 
 .rank-picker-drop {
@@ -326,12 +444,12 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   top: calc(100% + 6px);
   left: 0;
   z-index: 100;
-  min-width: 140px;
-  background: var(--bg-card);
+  min-width: 146px;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
-  padding: 6px;
+  box-shadow: var(--shadow-pop);
+  padding: 5px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -341,9 +459,10 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   display: flex;
   align-items: center;
   width: 100%;
-  padding: 8px 12px;
-  font-size: var(--font-size-sm);
-  font-weight: 500;
+  padding: 7px 10px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  font-family: var(--font-family-mono);
   text-align: left;
   border: none;
   border-left: 3px solid transparent;
@@ -351,8 +470,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-  font-family: inherit;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .rank-picker-opt:hover {
@@ -360,64 +478,30 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   color: var(--text-primary);
 }
 
-/* 未设置: 更弱化的样式 */
 .rank-picker-opt--none {
   color: var(--text-muted);
   font-weight: 400;
-  font-style: italic;
+  font-family: var(--font-family-base);
 }
 
-/* 金: 金色左边框 + 暖色悬浮底色 */
 .rank-picker-opt--gold {
-  border-left-color: var(--podium-gold-start);
-  font-weight: 600;
+  border-left-color: var(--podium-gold-end);
 }
 .rank-picker-opt--gold:hover {
-  background: rgba(255, 215, 0, 0.12);
-  color: var(--text-primary);
+  background: rgba(245, 158, 11, 0.14);
 }
 
-/* 银: 灰色左边框 */
 .rank-picker-opt--silver {
   border-left-color: var(--podium-silver-end);
-  font-weight: 600;
 }
 .rank-picker-opt--silver:hover {
-  background: rgba(168, 168, 168, 0.15);
-  color: var(--text-primary);
+  background: rgba(148, 163, 184, 0.16);
 }
 
-/* 铜: 红铜色左边框 */
 .rank-picker-opt--bronze {
-  border-left-color: var(--podium-bronze-start);
-  font-weight: 600;
+  border-left-color: var(--podium-bronze-end);
 }
 .rank-picker-opt--bronze:hover {
-  background: rgba(205, 127, 50, 0.15);
-  color: var(--text-primary);
-}
-
-/* 普通名次选项悬浮 */
-.rank-picker-opt--range:hover {
-  background: var(--bg-item-hover);
-}
-
-/* 选中状态下的按钮样式 */
-.rank-picker-btn--gold {
-  border-color: var(--podium-gold-start);
-  background: linear-gradient(135deg, var(--podium-gold-start), var(--podium-gold-end));
-  color: var(--podium-gold-text);
-}
-
-.rank-picker-btn--silver {
-  border-color: var(--podium-silver-start);
-  background: linear-gradient(135deg, var(--podium-silver-start), var(--podium-silver-end));
-  color: var(--podium-silver-text);
-}
-
-.rank-picker-btn--bronze {
-  border-color: var(--podium-bronze-start);
-  background: linear-gradient(135deg, var(--podium-bronze-start), var(--podium-bronze-end));
-  color: var(--podium-bronze-text);
+  background: rgba(217, 119, 6, 0.16);
 }
 </style>

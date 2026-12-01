@@ -6,10 +6,11 @@
           <h3 class="dialog-title">{{ dialogState.title }}</h3>
           <p class="dialog-message">{{ dialogState.message }}</p>
           <div class="dialog-actions">
-            <button type="button" class="btn btn-secondary" @click="closeDialog(false)">
+            <button ref="cancelBtnRef" type="button" class="btn btn-secondary" @click="closeDialog(false)">
               {{ dialogState.cancelText }}
             </button>
             <button
+              ref="confirmBtnRef"
               type="button"
               class="btn"
               :class="dialogState.danger ? 'btn-danger-solid' : 'btn-primary'"
@@ -25,13 +26,30 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { dialogState, closeDialog } from '../composables/useDialog'
 
+const confirmBtnRef = ref<HTMLButtonElement | null>(null)
+const cancelBtnRef = ref<HTMLButtonElement | null>(null)
+
+watch(
+  () => dialogState.open,
+  async (open) => {
+    if (open) {
+      await nextTick()
+      confirmBtnRef.value?.focus()
+    }
+  }
+)
+
 function onKeydown(e: KeyboardEvent) {
-  if (dialogState.open && e.key === 'Escape') {
+  if (!dialogState.open) return
+  if (e.key === 'Escape') {
     e.preventDefault()
     closeDialog(false)
+  } else if (e.key === 'Enter' && document.activeElement !== cancelBtnRef.value) {
+    e.preventDefault()
+    closeDialog(true)
   }
 }
 
@@ -49,7 +67,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   justify-content: center;
   padding: 20px;
   background: var(--bg-overlay);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
 }
 
 .dialog-panel {
@@ -58,7 +76,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-pop), var(--surface-highlight);
 }
 
 .dialog-title {
@@ -84,12 +102,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 .dialog-enter-active,
 .dialog-leave-active {
-  transition: opacity 0.2s ease;
+  transition: opacity 0.18s ease;
 }
 
 .dialog-enter-active .dialog-panel,
 .dialog-leave-active .dialog-panel {
-  transition: transform 0.2s ease;
+  transition: transform 0.18s ease;
 }
 
 .dialog-enter-from,
@@ -99,6 +117,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 .dialog-enter-from .dialog-panel,
 .dialog-leave-to .dialog-panel {
-  transform: translateY(12px) scale(0.98);
+  transform: translateY(10px) scale(0.98);
 }
 </style>

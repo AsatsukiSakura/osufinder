@@ -28,6 +28,20 @@ db.version(8).stores({
   tournaments: '++id, name'
 })
 
+// v9：为赛事补齐 updatedAt 索引，并回填历史缺失的 updatedAt，支持索引降序读取
+db.version(9).stores({
+  players: 'osuUid, updatedAt',
+  tournaments: '++id, name, updatedAt'
+}).upgrade(async (tx) => {
+  const now = Date.now()
+  await tx.table('players').toCollection().modify((p) => {
+    if (typeof p.updatedAt !== 'number') p.updatedAt = p.createdAt || now
+  })
+  await tx.table('tournaments').toCollection().modify((t) => {
+    if (typeof t.updatedAt !== 'number') t.updatedAt = t.createdAt || now
+  })
+})
+
 const emptyContacts = (): PlayerContacts => ({
   qq: [],
   bili: [],
@@ -36,6 +50,17 @@ const emptyContacts = (): PlayerContacts => ({
 })
 
 let teamIdSeed = 0
+
+function normalizeNicknames(raw?: unknown[] | null): string[] {
+  if (!Array.isArray(raw)) return []
+  return Array.from(new Set(raw.map((n) => String(n).trim()).filter(Boolean)))
+}
+
+function clampPrimaryNickIndex(index: number | undefined, length: number): number {
+  if (length <= 0) return 0
+  const idx = typeof index === 'number' && Number.isFinite(index) ? Math.trunc(index) : 0
+  return Math.max(0, Math.min(idx, length - 1))
+}
 
 /** 统一联系方式结构，缺失字段补空数组，非字符串值丢弃 */
 export function normalizeContacts(raw?: Partial<PlayerContacts> | null): PlayerContacts {
@@ -96,14 +121,18 @@ export function normalizeTeams(raw?: unknown[] | null): Team[] {
   return teams
 }
 
-// 通用全表扫描：读取全部记录 → 可选过滤 → 按 updatedAt 降序排列
+// 按索引读取整表并降序排列
+function readAllByUpdatedAt<T extends { updatedAt?: number }>(table: Table<T>): Promise<T[]> {
+  return table.orderBy('updatedAt').reverse().toArray()
+}
+
+// 通用过滤扫描：读取全部记录 → 过滤 → 按 updatedAt 降序排列
 async function scanTable<T extends { updatedAt?: number }>(
   table: Table<T>,
-  filterFn?: (item: T) => boolean
+  filterFn: (item: T) => boolean
 ): Promise<T[]> {
   const all = await table.toArray()
-  const filtered = filterFn ? all.filter(filterFn) : all
-  return filtered.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  return all.filter(filterFn).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
 }
 
 function matchPlayer(p: PlayerTable, kw: string): boolean {
@@ -131,7 +160,7 @@ function matchTournament(t: Tournament, kw: string): boolean {
 }
 
 /** 合并两队队员与名次信息 */
-function mergeTeams(existing: Team[], incoming: Team[]): Team[] {
+export function mergeTeams(existing: Team[], incoming: Team[]): Team[] {
   const result = existing.map((t) => ({ ...t, members: [...t.members] }))
   for (const inc of incoming) {
     const target = result.find((t) => t._id === inc._id)
@@ -147,9 +176,129 @@ function mergeTeams(existing: Team[], incoming: Team[]): Team[] {
   return result
 }
 
+async function importPlayersInTx(data: ExportData) {
+  if (!data || !data.players || !Array.isArray(data.players)) {
+    throw new Error('文件格式不正确')
+  }
+  let added = 0
+  let merged = 0
+  const now = Date.now()
+  for (const incoming of data.players) {
+    // 归一化 UID：JSON 中可能是字符串 "12345"，与库里的数字键 12345 不匹配
+    const osuUid = Number(incoming.osuUid)
+    if (!Number.isInteger(osuUid) || osuUid < 1) continue
+    const incomingNicknames = normalizeNicknames(incoming.nicknames)
+    // 兼容旧导出格式 primaryNickname（字符串）→ primaryNickIndex（索引）
+    let incomingIndex = incoming.primaryNickIndex ?? 0
+    if (incoming.primaryNickname && (incoming as { primaryNickIndex?: number }).primaryNickIndex === undefined) {
+      const found = incomingNicknames.indexOf(incoming.primaryNickname)
+      if (found >= 0) incomingIndex = found
+    }
+    const existing = await db.players.get(osuUid)
+    if (!existing) {
+      await db.players.add({
+        osuUid,
+        nicknames: incomingNicknames,
+        primaryNickIndex: clampPrimaryNickIndex(incomingIndex, incomingNicknames.length),
+        contacts: normalizeContacts(incoming.contacts),
+        records: normalizeRecords(incoming.records),
+        createdAt: incoming.createdAt || now,
+        updatedAt: now
+      })
+      added++
+    } else {
+      const mergedNicknames = Array.from(new Set([...(existing.nicknames || []), ...incomingNicknames]))
+      const existingContacts = normalizeContacts(existing.contacts)
+      const incomingContacts = normalizeContacts(incoming.contacts)
+      const mergedContacts: PlayerContacts = {
+        qq: Array.from(new Set([...existingContacts.qq, ...incomingContacts.qq])),
+        bili: Array.from(new Set([...existingContacts.bili, ...incomingContacts.bili])),
+        discord: Array.from(new Set([...existingContacts.discord, ...incomingContacts.discord])),
+        twitter: Array.from(new Set([...existingContacts.twitter, ...incomingContacts.twitter]))
+      }
+      const existingRecords = normalizeRecords(existing.records)
+      const existingTexts = new Set(existingRecords.map(r => r.text.toLowerCase()))
+      const newRecords = normalizeRecords(incoming.records).filter(r => !existingTexts.has(r.text.toLowerCase()))
+      const mergedRecords = [...existingRecords, ...newRecords]
+      const existingPrimaryNick = (existing.nicknames || [])[existing.primaryNickIndex ?? 0]
+      let mergedPrimaryIndex = 0
+      if (existingPrimaryNick) {
+        const newIdx = mergedNicknames.indexOf(existingPrimaryNick)
+        if (newIdx >= 0) mergedPrimaryIndex = newIdx
+      }
+      await db.players.update(osuUid, {
+        nicknames: mergedNicknames,
+        primaryNickIndex: clampPrimaryNickIndex(mergedPrimaryIndex, mergedNicknames.length),
+        contacts: mergedContacts,
+        records: mergedRecords,
+        updatedAt: now
+      })
+      merged++
+    }
+  }
+  return { added, merged, total: added + merged }
+}
+
+async function importTournamentsInTx(data: ExportData) {
+  if (!data || !data.tournaments || !Array.isArray(data.tournaments)) {
+    throw new Error('文件格式不正确')
+  }
+  let added = 0
+  let merged = 0
+  const now = Date.now()
+  for (const incoming of data.tournaments) {
+    const name = String(incoming.name ?? '').trim()
+    if (!name) continue
+    const edition = String(incoming.edition ?? '').trim()
+    const incomingTeams = normalizeTeams(incoming.teams)
+    const existing = await db.tournaments
+      .where('name').equals(name)
+      .filter(t => (t.edition || '') === edition)
+      .first()
+    if (!existing) {
+      await db.tournaments.add({
+        name,
+        edition,
+        ts: incoming.ts || 0,
+        ms: incoming.ms || 0,
+        rankSet: incoming.rankSet || [],
+        teams: incomingTeams,
+        createdAt: incoming.createdAt || now,
+        updatedAt: now
+      })
+      added++
+    } else {
+      await db.tournaments.update(existing.id!, {
+        ts: incoming.ts || existing.ts || 0,
+        ms: incoming.ms || existing.ms || 0,
+        rankSet: (incoming.rankSet && incoming.rankSet.length) ? incoming.rankSet : (existing.rankSet || []),
+        teams: mergeTeams(normalizeTeams(existing.teams), incomingTeams),
+        updatedAt: now
+      })
+      merged++
+    }
+  }
+  return { added, merged }
+}
+
+export interface PlayerCreateInput {
+  osuUid: number
+  nicknames?: string[]
+  primaryNickIndex?: number
+  contacts?: PlayerContacts
+  records?: PlayerRecord[]
+}
+
+export interface PlayerUpdateInput {
+  nicknames?: string[]
+  primaryNickIndex?: number
+  contacts?: PlayerContacts
+  records?: PlayerRecord[]
+}
+
 export const playersRepo = {
   getAll(): Promise<PlayerTable[]> {
-    return scanTable(db.players)
+    return readAllByUpdatedAt(db.players)
   },
 
   async search(keyword: string): Promise<PlayerTable[]> {
@@ -176,12 +325,13 @@ export const playersRepo = {
     return (await db.players.get(osuUid)) !== undefined
   },
 
-  async create(data: { osuUid: number; nicknames?: string[]; primaryNickIndex?: number; contacts?: PlayerContacts; records?: PlayerRecord[] }) {
+  async create(data: PlayerCreateInput) {
     const now = Date.now()
+    const nicknames = normalizeNicknames(data.nicknames)
     return await db.players.add({
       osuUid: data.osuUid,
-      nicknames: Array.from(new Set((data.nicknames || []).map((n) => n.trim()).filter(Boolean))),
-      primaryNickIndex: data.primaryNickIndex ?? 0,
+      nicknames,
+      primaryNickIndex: clampPrimaryNickIndex(data.primaryNickIndex, nicknames.length),
       contacts: normalizeContacts(data.contacts),
       records: normalizeRecords(data.records),
       createdAt: now,
@@ -189,10 +339,21 @@ export const playersRepo = {
     })
   },
 
-  async update(osuUid: number, data: { nicknames?: string[]; primaryNickIndex?: number; contacts?: PlayerContacts; records?: PlayerRecord[] }) {
+  async update(osuUid: number, data: PlayerUpdateInput) {
     const changes: { nicknames?: string[]; primaryNickIndex?: number; contacts?: PlayerContacts; records?: PlayerRecord[]; updatedAt: number } = { updatedAt: Date.now() }
-    if (data.nicknames !== undefined) changes.nicknames = Array.from(new Set(data.nicknames.map((n) => n.trim()).filter(Boolean)))
-    if (data.primaryNickIndex !== undefined) changes.primaryNickIndex = data.primaryNickIndex
+    if (data.nicknames !== undefined) {
+      changes.nicknames = normalizeNicknames(data.nicknames)
+    }
+    if (data.primaryNickIndex !== undefined || changes.nicknames !== undefined) {
+      let nickLen = changes.nicknames?.length
+      let baseIdx = data.primaryNickIndex
+      if (nickLen === undefined || baseIdx === undefined) {
+        const existing = await db.players.get(osuUid)
+        if (nickLen === undefined) nickLen = existing?.nicknames?.length ?? 0
+        if (baseIdx === undefined) baseIdx = existing?.primaryNickIndex ?? 0
+      }
+      changes.primaryNickIndex = clampPrimaryNickIndex(baseIdx, nickLen)
+    }
     if (data.contacts !== undefined) changes.contacts = normalizeContacts(data.contacts)
     if (data.records !== undefined) changes.records = normalizeRecords(data.records)
     return await db.players.update(osuUid, changes)
@@ -246,73 +407,23 @@ export const playersRepo = {
     }
   },
 
-  async importData(data: ExportData) {
-    if (!data || !data.players || !Array.isArray(data.players)) {
-      throw new Error('文件格式不正确')
-    }
-    let added = 0
-    let merged = 0
-    const now = Date.now()
-    for (const incoming of data.players) {
-      // 归一化 UID：JSON 中可能是字符串 "12345"，与库里的数字键 12345 不匹配
-      const osuUid = Number(incoming.osuUid)
-      if (!Number.isInteger(osuUid) || osuUid < 1) continue
-      const incomingNicknames = Array.from(new Set((incoming.nicknames || []).map((n) => String(n).trim()).filter(Boolean)))
-      // 兼容旧导出格式 primaryNickname（字符串）→ primaryNickIndex（索引）
-      let incomingIndex = incoming.primaryNickIndex ?? 0
-      if (incoming.primaryNickname && (incoming as { primaryNickIndex?: number }).primaryNickIndex === undefined) {
-        const found = incomingNicknames.indexOf(incoming.primaryNickname)
-        if (found >= 0) incomingIndex = found
-      }
-      const existing = await db.players.get(osuUid)
-      if (!existing) {
-        await db.players.add({
-          osuUid,
-          nicknames: incomingNicknames,
-          primaryNickIndex: incomingIndex,
-          contacts: normalizeContacts(incoming.contacts),
-          records: normalizeRecords(incoming.records),
-          createdAt: incoming.createdAt || now,
-          updatedAt: now
-        })
-        added++
-      } else {
-        const mergedNicknames = Array.from(new Set([...(existing.nicknames || []), ...incomingNicknames]))
-        const existingContacts = normalizeContacts(existing.contacts)
-        const incomingContacts = normalizeContacts(incoming.contacts)
-        const mergedContacts: PlayerContacts = {
-          qq: Array.from(new Set([...existingContacts.qq, ...incomingContacts.qq])),
-          bili: Array.from(new Set([...existingContacts.bili, ...incomingContacts.bili])),
-          discord: Array.from(new Set([...existingContacts.discord, ...incomingContacts.discord])),
-          twitter: Array.from(new Set([...existingContacts.twitter, ...incomingContacts.twitter]))
-        }
-        const existingRecords = normalizeRecords(existing.records)
-        const existingTexts = new Set(existingRecords.map(r => r.text.toLowerCase()))
-        const newRecords = normalizeRecords(incoming.records).filter(r => !existingTexts.has(r.text.toLowerCase()))
-        const mergedRecords = [...existingRecords, ...newRecords]
-        const existingPrimaryNick = (existing.nicknames || [])[existing.primaryNickIndex ?? 0]
-        let mergedPrimaryIndex = 0
-        if (existingPrimaryNick) {
-          const newIdx = mergedNicknames.indexOf(existingPrimaryNick)
-          if (newIdx >= 0) mergedPrimaryIndex = newIdx
-        }
-        await db.players.update(osuUid, {
-          nicknames: mergedNicknames,
-          primaryNickIndex: mergedPrimaryIndex,
-          contacts: mergedContacts,
-          records: mergedRecords,
-          updatedAt: now
-        })
-        merged++
-      }
-    }
-    return { added, merged, total: added + merged }
+  importData(data: ExportData) {
+    return db.transaction('rw', db.players, () => importPlayersInTx(data))
   }
+}
+
+export interface TournamentInput {
+  name: string
+  edition?: string
+  ts?: number
+  ms?: number
+  rankSet?: { l: number; r: number }[]
+  teams?: Team[]
 }
 
 export const tournamentRepo = {
   getAll(): Promise<Tournament[]> {
-    return scanTable(db.tournaments)
+    return readAllByUpdatedAt(db.tournaments)
   },
 
   search(keyword: string): Promise<Tournament[]> {
@@ -333,7 +444,7 @@ export const tournamentRepo = {
     )
   },
 
-  async create(data: { name: string; edition?: string; ts?: number; ms?: number; rankSet?: { l: number; r: number }[]; teams?: Team[] }) {
+  async create(data: TournamentInput) {
     const now = Date.now()
     return await db.tournaments.add({
       name: data.name.trim(),
@@ -347,7 +458,7 @@ export const tournamentRepo = {
     })
   },
 
-  async update(id: number, data: { name?: string; edition?: string; ts?: number; ms?: number; rankSet?: { l: number; r: number }[]; teams?: Team[] }) {
+  async update(id: number, data: Partial<TournamentInput>) {
     const changes: { name?: string; edition?: string; ts?: number; ms?: number; rankSet?: { l: number; r: number }[]; teams?: Team[]; updatedAt: number } = { updatedAt: Date.now() }
     if (data.name !== undefined) changes.name = data.name.trim()
     if (data.edition !== undefined) changes.edition = data.edition
@@ -391,46 +502,8 @@ export const tournamentRepo = {
     }
   },
 
-  async importData(data: ExportData) {
-    if (!data || !data.tournaments || !Array.isArray(data.tournaments)) {
-      throw new Error('文件格式不正确')
-    }
-    let added = 0
-    let merged = 0
-    const now = Date.now()
-    for (const incoming of data.tournaments) {
-      const name = String(incoming.name ?? '').trim()
-      if (!name) continue
-      const edition = String(incoming.edition ?? '').trim()
-      const incomingTeams = normalizeTeams(incoming.teams)
-      const existing = await db.tournaments
-        .where('name').equals(name)
-        .filter(t => (t.edition || '') === edition)
-        .first()
-      if (!existing) {
-        await db.tournaments.add({
-          name,
-          edition,
-          ts: incoming.ts || 0,
-          ms: incoming.ms || 0,
-          rankSet: incoming.rankSet || [],
-          teams: incomingTeams,
-          createdAt: incoming.createdAt || now,
-          updatedAt: now
-        })
-        added++
-      } else {
-        await db.tournaments.update(existing.id!, {
-          ts: incoming.ts || existing.ts || 0,
-          ms: incoming.ms || existing.ms || 0,
-          rankSet: (incoming.rankSet && incoming.rankSet.length) ? incoming.rankSet : (existing.rankSet || []),
-          teams: mergeTeams(normalizeTeams(existing.teams), incomingTeams),
-          updatedAt: now
-        })
-        merged++
-      }
-    }
-    return { added, merged }
+  importData(data: ExportData) {
+    return db.transaction('rw', db.tournaments, () => importTournamentsInTx(data))
   },
 
   async getStats() {
@@ -444,4 +517,18 @@ export const tournamentRepo = {
       teamCount
     }
   }
+}
+
+/** 原子恢复整包备份（同事务内同时导入玩家与赛事） */
+export function importBackup(data: ExportData) {
+  return db.transaction('rw', db.players, db.tournaments, async () => {
+    const hasPlayers = Array.isArray(data?.players) && data.players.length > 0
+    const hasTournaments = Array.isArray(data?.tournaments) && data.tournaments.length > 0
+    if (!hasPlayers && !hasTournaments) {
+      throw new Error('备份文件中没有数据')
+    }
+    const playerResult = hasPlayers ? await importPlayersInTx(data) : null
+    const tournamentResult = hasTournaments ? await importTournamentsInTx(data) : null
+    return { playerResult, tournamentResult }
+  })
 }

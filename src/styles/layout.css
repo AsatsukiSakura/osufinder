@@ -1,21 +1,27 @@
-/* 页面骨架样式由 DefaultLayout 的 scoped 样式负责，这里仅保留添加页布局 */
+/* 新建页与详情页编辑态共享统一的舒适阅读/编辑宽度 */
 
-.add-view {
-  max-width: 640px;
+.add-view,
+.editor-container {
+  max-width: 780px;
   margin: 0 auto;
+  width: 100%;
 }
 
 .add-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 22px;
+  gap: 12px;
+  margin-bottom: 20px;
 }
 
 .add-header h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   font-size: var(--font-size-2xl);
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
   margin: 0;
 }
@@ -24,12 +30,19 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--font-size-base);
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
   color: var(--text-muted);
   text-decoration: none;
-  transition: color 0.15s;
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 .btn-back:hover {
-  color: var(--brand-pink);
+  color: var(--text-primary);
+  border-color: var(--border-focus);
+  background: var(--bg-item);
 }

@@ -2,52 +2,55 @@ import type { Ref } from 'vue'
 import { showToast } from './useToast'
 import { confirmAction } from './useDialog'
 
-export interface CrudRepo {
-  create(data: Record<string, unknown>): Promise<unknown>
-  update(id: number | string, data: Record<string, unknown>): Promise<unknown>
-  remove(id: number | string): Promise<void>
+export interface CrudRepo<TCreate, TUpdate, TId extends number | string> {
+  create(data: TCreate): Promise<unknown>
+  update(id: TId, data: TUpdate): Promise<unknown>
+  remove(id: TId): Promise<void>
 }
 
-export interface CrudContext {
+export interface CrudContext<TId extends number | string> {
   isEdit: Ref<boolean>
-  emit(event: string, ...args: unknown[]): void
+  emit: {
+    (event: 'saved'): void
+    (event: 'deleted'): void
+  }
   label: string
   refreshLastUpdated?: (entity?: { updatedAt?: number } | null) => void
+  getDeleteMessage?: (id: TId) => Promise<string> | string
 }
 
-export interface SaveOptions {
-  buildData: () => Record<string, unknown>
+export interface SaveOptions<TCreate, TUpdate, TId extends number | string> {
+  buildData: () => TUpdate
+  buildCreateData?: () => TCreate
   validate?: () => string | undefined
-  beforeCreate?: (data: Record<string, unknown>) => void
-  id: number | string | null | undefined
+  id: TId | null | undefined
   onError?: (err: unknown) => void
 }
 
-export function useEntityCrud(repo: CrudRepo, { isEdit, emit, label, refreshLastUpdated }: CrudContext) {
-  async function save({ buildData, validate, beforeCreate, id, onError }: SaveOptions) {
+export function useEntityCrud<TCreate, TUpdate = TCreate, TId extends number | string = number>(
+  repo: CrudRepo<TCreate, TUpdate, TId>,
+  { isEdit, emit, label, refreshLastUpdated, getDeleteMessage }: CrudContext<TId>
+) {
+  async function save({ buildData, buildCreateData, validate, id, onError }: SaveOptions<TCreate, TUpdate, TId>) {
     const errMsg = validate?.()
     if (errMsg) {
       showToast(errMsg, 'error')
       return
     }
     try {
-      const data = buildData()
-      if (beforeCreate) beforeCreate(data)
-      let result: { createdAt?: number } | undefined
-      if (isEdit.value) {
-        await repo.update(id as number, data)
+      const wasEdit = isEdit.value
+      if (wasEdit) {
+        if (id === null || id === undefined) {
+          throw new Error('缺少实体标识，无法更新')
+        }
+        await repo.update(id, buildData())
       } else {
-        result = await repo.create(data) as { createdAt?: number } | undefined
+        const createData = buildCreateData ? buildCreateData() : (buildData() as unknown as TCreate)
+        await repo.create(createData)
       }
-      if (refreshLastUpdated) {
-        refreshLastUpdated(
-          isEdit.value
-            ? { updatedAt: Date.now() }
-            : result ? { updatedAt: result.createdAt || Date.now() } : { updatedAt: Date.now() }
-        )
-      }
+      refreshLastUpdated?.({ updatedAt: Date.now() })
       emit('saved')
-      showToast(isEdit.value ? '已更新' : '已保存', 'success')
+      showToast(wasEdit ? '已更新' : '已保存', 'success')
     } catch (err) {
       if (onError) {
         onError(err)
@@ -58,11 +61,13 @@ export function useEntityCrud(repo: CrudRepo, { isEdit, emit, label, refreshLast
     }
   }
 
-  async function remove(id: number | string | null | undefined) {
-    if (!id || !isEdit.value) return
+  async function remove(id: TId | null | undefined) {
+    if (id === null || id === undefined || id === '' || !isEdit.value) return
+    const defaultMsg = `确定要删除${label}吗？此操作不可撤销。`
+    const message = getDeleteMessage ? await getDeleteMessage(id) : defaultMsg
     const ok = await confirmAction({
       title: `删除${label}`,
-      message: `确定要删除${label}吗？此操作不可撤销。`,
+      message,
       confirmText: '删除',
       danger: true
     })

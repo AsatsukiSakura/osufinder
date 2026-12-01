@@ -5,7 +5,9 @@
         <AppIcon name="menu" :size="20" />
       </button>
       <router-link class="mobile-brand" to="/players/search">
-        <img class="logo-icon" src="/favicon.ico" alt="osu!" />
+        <span class="logo-badge logo-badge--sm">
+          <img class="logo-icon" src="/favicon.ico" alt="osu!" />
+        </span>
         <span>osu!Finder</span>
       </router-link>
       <button type="button" class="icon-btn mobile-bar__btn" aria-label="切换主题" @click="toggleTheme">
@@ -20,10 +22,14 @@
     <aside class="sidebar" :class="{ 'sidebar--open': drawerOpen }">
       <div class="sidebar-header">
         <router-link class="logo-row" to="/players/search">
-          <img class="logo-icon" src="/favicon.ico" alt="osu!" />
+          <span class="logo-badge">
+            <img class="logo-icon" src="/favicon.ico" alt="osu!" />
+          </span>
           <div class="logo-text">
-            <h1 class="logo">osu!Finder</h1>
-            <p class="tagline">玩家资料库</p>
+            <div class="logo-title-row">
+              <h1 class="logo">osu!Finder</h1>
+            </div>
+            <span class="tagline">Local-First · 玩家与赛事</span>
           </div>
         </router-link>
         <button type="button" class="icon-btn sidebar-close" aria-label="关闭菜单" @click="drawerOpen = false">
@@ -31,7 +37,7 @@
         </button>
       </div>
 
-      <nav class="nav">
+      <nav class="nav" aria-label="主导航">
         <div v-for="group in menuGroups" :key="group.title" class="nav-group">
           <span class="nav-group-title">{{ group.title }}</span>
           <router-link
@@ -39,7 +45,7 @@
             :key="item.name"
             :to="item.path"
             class="nav-item"
-            active-class="nav-item--active"
+            :class="{ 'nav-item--active': isNavActive(item) }"
           >
             <span class="nav-icon"><AppIcon :name="item.icon" :size="18" /></span>
             <span class="nav-label">{{ item.title }}</span>
@@ -48,14 +54,24 @@
       </nav>
 
       <div class="sidebar-footer">
-        <button type="button" class="theme-toggle-btn" @click="toggleTheme" :title="isDark ? '切换到浅色' : '切换到深色'">
-          <AppIcon :name="isDark ? 'sun' : 'moon'" :size="17" />
-          <span>{{ isDark ? '浅色模式' : '深色模式' }}</span>
-        </button>
+        <div class="theme-segmented" role="group" aria-label="界面主题">
+          <button
+            v-for="opt in themeOptions"
+            :key="opt.value"
+            type="button"
+            class="theme-seg-btn"
+            :class="{ 'theme-seg-btn--active': mode === opt.value }"
+            :title="opt.title"
+            @click="setTheme(opt.value)"
+          >
+            <AppIcon :name="opt.icon" :size="14" />
+            <span>{{ opt.label }}</span>
+          </button>
+        </div>
       </div>
     </aside>
 
-    <main class="content" ref="contentRef">
+    <main class="content">
       <div class="content-inner">
         <RouterView v-slot="{ Component }">
           <Transition name="page" mode="out-in">
@@ -71,14 +87,19 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
-import { useTheme } from '../composables/useTheme'
+import { useTheme, type ThemeMode } from '../composables/useTheme'
 
 const route = useRoute()
 const router = useRouter()
-const { isDark, toggleTheme } = useTheme()
+const { mode, isDark, setTheme, toggleTheme } = useTheme()
 
 const drawerOpen = ref(false)
-const contentRef = ref<HTMLElement | null>(null)
+
+const themeOptions: { value: ThemeMode; label: string; title: string; icon: string }[] = [
+  { value: 'light', label: '浅色', title: '浅色主题', icon: 'sun' },
+  { value: 'dark', label: '深色', title: '深色主题', icon: 'moon' },
+  { value: 'system', label: '自动', title: '跟随系统主题', icon: 'monitor' }
+]
 
 interface MenuItem {
   name: string | symbol | undefined
@@ -111,12 +132,18 @@ const menuGroups = computed(() => {
   return groups
 })
 
+function isNavActive(item: MenuItem): boolean {
+  if (route.path === item.path) return true
+  if (item.path === '/players/search' && route.name === 'players-detail') return true
+  if (item.path === '/tournaments/search' && (route.name === 'tournaments-detail' || route.name === 'tournaments-add')) return true
+  return false
+}
+
 watch(
-  () => route.fullPath,
+  () => route.path,
   () => {
     drawerOpen.value = false
-    if (contentRef.value) contentRef.value.scrollTop = 0
-    window.scrollTo(0, 0)
+    window.scrollTo({ top: 0 })
   }
 )
 </script>
@@ -124,8 +151,8 @@ watch(
 <style scoped>
 .layout {
   display: grid;
-  grid-template-columns: 248px 1fr;
-  height: 100vh;
+  grid-template-columns: 252px minmax(0, 1fr);
+  min-height: 100dvh;
 }
 
 .mobile-bar {
@@ -137,15 +164,17 @@ watch(
 }
 
 .sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding: 24px 16px 18px;
-  height: 100vh;
+  gap: 24px;
+  padding: 22px 14px 16px;
   overflow-y: auto;
   background: var(--bg-glass);
   backdrop-filter: blur(18px);
-  border-right: 1px solid var(--border-divider);
+  border-right: 1px solid var(--border-default);
 }
 
 .sidebar-header {
@@ -162,12 +191,34 @@ watch(
   text-decoration: none;
 }
 
-.logo-icon {
-  width: 36px;
-  height: 36px;
+.logo-badge {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: 11px;
+  padding: 2px;
+  background: var(--gradient-primary);
   box-shadow: var(--shadow-primary);
+}
+
+.logo-badge--sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.logo-icon {
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  display: block;
+  object-fit: cover;
+}
+
+.logo-badge--sm .logo-icon {
+  border-radius: 7px;
 }
 
 .logo-text {
@@ -178,8 +229,8 @@ watch(
 
 .logo {
   font-size: var(--font-size-xl);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-weight: 800;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
   line-height: 1.1;
 }
@@ -187,32 +238,38 @@ watch(
 .tagline {
   font-size: var(--font-size-tiny);
   color: var(--text-muted);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 
 .sidebar-close {
   display: none;
   color: var(--text-muted);
-  padding: 4px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+}
+
+.sidebar-close:hover {
+  background: var(--bg-item-hover);
+  color: var(--text-primary);
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
   flex: 1;
 }
 
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .nav-group-title {
   font-size: var(--font-size-tiny);
-  font-weight: 600;
-  letter-spacing: 0.12em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-faint);
   padding: 0 12px 6px;
@@ -233,9 +290,8 @@ watch(
 }
 
 .nav-item:hover {
-  background: var(--bg-item);
+  background: var(--bg-item-hover);
   color: var(--text-primary);
-  transform: translateX(2px);
 }
 
 .nav-item--active {
@@ -274,63 +330,77 @@ watch(
 }
 
 .sidebar-footer {
-  padding: 14px 6px 0;
+  padding: 14px 2px 0;
   border-top: 1px solid var(--border-divider);
 }
 
-.theme-toggle-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  background: var(--bg-item);
-  border: 1px solid transparent;
+.theme-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-  font-family: inherit;
-  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.theme-toggle-btn:hover {
-  background: var(--bg-item-hover);
-  border-color: var(--border-focus);
+.theme-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 7px 6px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.theme-seg-btn:hover:not(.theme-seg-btn--active) {
+  color: var(--text-primary);
+}
+
+.theme-seg-btn--active {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
 .content {
-  overflow: auto;
-  scroll-behavior: smooth;
+  min-width: 0;
 }
 
 .content-inner {
-  max-width: 1200px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 32px 36px 56px;
+  padding: 30px 36px 64px;
 }
 
 /* 页面切换动画 */
 .page-enter-active,
 .page-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition: opacity 0.16s ease, transform 0.16s ease;
 }
 
 .page-enter-from {
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateY(6px);
 }
 
 .page-leave-to {
   opacity: 0;
-  transform: translateY(-6px);
+  transform: translateY(-4px);
 }
 
 @media (max-width: 900px) {
   .layout {
     grid-template-columns: 1fr;
-    height: auto;
-    min-height: 100vh;
   }
 
   .mobile-bar {
@@ -344,7 +414,7 @@ watch(
     padding: 10px 14px;
     background: var(--bg-glass);
     backdrop-filter: blur(16px);
-    border-bottom: 1px solid var(--border-divider);
+    border-bottom: 1px solid var(--border-default);
   }
 
   .mobile-bar__btn {
@@ -354,23 +424,19 @@ watch(
     height: 38px;
     border-radius: var(--radius-md);
     background: var(--bg-item);
+    border: 1px solid var(--border-default);
     color: var(--text-secondary);
   }
 
   .mobile-brand {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
     font-size: var(--font-size-lg);
-    font-weight: 700;
+    font-weight: 800;
+    letter-spacing: -0.02em;
     color: var(--text-primary);
     text-decoration: none;
-  }
-
-  .mobile-brand .logo-icon {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
   }
 
   .drawer-backdrop {
@@ -399,7 +465,7 @@ watch(
     z-index: 50;
     width: 268px;
     max-width: 84vw;
-    height: 100vh;
+    height: 100dvh;
     transform: translateX(-102%);
     transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1);
     box-shadow: var(--shadow-pop);
@@ -413,12 +479,8 @@ watch(
     display: inline-flex;
   }
 
-  .content {
-    overflow: visible;
-  }
-
   .content-inner {
-    padding: 18px 16px 40px;
+    padding: 20px 16px 48px;
   }
 }
 </style>

@@ -39,6 +39,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '赛事记录', icon: 'trophy', group: '资料库' }
       },
       {
+        path: 'tournaments/add',
+        name: 'tournaments-add',
+        component: () => import('../views/TournamentAddView.vue'),
+        meta: { title: '创建赛事' }
+      },
+      {
         path: 'tournaments/:id',
         name: 'tournaments-detail',
         component: () => import('../views/TournamentDetailView.vue'),

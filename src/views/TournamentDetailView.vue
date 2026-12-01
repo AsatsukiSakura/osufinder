@@ -10,15 +10,16 @@
         <span>返回列表</span>
       </router-link>
     </div>
+
     <template v-else-if="viewState === 'viewing'">
       <div class="detail-header">
-        <router-link to="/tournaments/search" class="link-back">
+        <button type="button" class="link-back" @click="goBack">
           <AppIcon name="arrow-left" :size="15" />
           <span>返回列表</span>
-        </router-link>
-        <button class="btn btn-primary btn-sm" @click="startEdit">
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" @click="startEdit">
           <AppIcon name="edit" :size="15" />
-          <span>编辑</span>
+          <span>编辑赛事</span>
         </button>
       </div>
 
@@ -48,21 +49,23 @@
           <div class="teams-grid">
             <div
               v-for="(team, i) in sortedTeams"
-              :key="i"
+              :key="team._id || i"
               class="team-detail-card"
-              :class="podiumCardClass(team.rank)"
+              :class="getPodiumBorderClass(team.rank)"
             >
-              <div class="team-detail-rank" :class="podiumRankClass(team.rank)">
+              <div class="team-detail-rank" :class="getPodiumBgClass(team.rank)">
                 {{ team.rank || '-' }}
               </div>
               <div class="team-detail-info">
                 <span class="team-detail-name">{{ team.name }}</span>
-                <span v-if="team.members && team.members.length" class="team-detail-members">
-                  <template v-for="(uid, mi) in team.members" :key="mi">
-                    <router-link :to="'/players/' + uid" class="member-link">{{ playerName(uid) }}</router-link>
-                    <span v-if="mi < team.members.length - 1"> / </span>
-                  </template>
-                </span>
+                <div v-if="team.members && team.members.length" class="team-detail-members">
+                  <router-link
+                    v-for="(uid, mi) in team.members"
+                    :key="mi"
+                    :to="'/players/' + uid"
+                    class="member-chip"
+                  >{{ playerName(uid) }}</router-link>
+                </div>
               </div>
             </div>
           </div>
@@ -73,19 +76,21 @@
     </template>
 
     <template v-else-if="viewState === 'editing'">
-      <div class="detail-header">
-        <router-link to="/tournaments/search" class="link-back">
+      <div class="detail-header editor-container">
+        <button type="button" class="link-back" @click="goBack">
           <AppIcon name="arrow-left" :size="15" />
           <span>返回列表</span>
-        </router-link>
-        <button class="btn btn-secondary btn-sm" @click="cancelEdit">取消</button>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm" @click="cancelEdit">取消</button>
       </div>
 
-      <TournamentEditor
-        :tournament="tournament"
-        @saved="onSaved"
-        @deleted="onDeleted"
-      />
+      <div class="editor-container">
+        <TournamentEditor
+          :tournament="tournament"
+          @saved="onSaved"
+          @deleted="onDeleted"
+        />
+      </div>
     </template>
   </div>
 </template>
@@ -97,7 +102,8 @@ import { tournamentRepo } from '../db'
 import TournamentEditor from '../components/TournamentEditor.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { usePlayerNames } from '../composables/usePlayerNames'
-import type { Tournament, RankSetItem } from '../types'
+import { formatRankRange, getPodiumBgClass, getPodiumBorderClass, parseRankOrder } from '../utils/rank'
+import type { Tournament } from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -105,7 +111,9 @@ const router = useRouter()
 const tournament = ref<Tournament | null>(null)
 const loading = ref(true)
 const isEditing = ref(false)
-const { playerNameMap, playerName, loadPlayerNames } = usePlayerNames()
+const { playerName, loadPlayerNames } = usePlayerNames()
+
+let loadSeq = 0
 
 const viewState = computed(() => {
   if (loading.value) return 'loading'
@@ -115,51 +123,43 @@ const viewState = computed(() => {
 
 const sortedTeams = computed(() => {
   if (!tournament.value?.teams) return []
-  return [...tournament.value.teams].map(t => {
-    const num = parseFloat((t.rank || '').replace('#', ''))
-    return {
-      ...t,
-      _sortKey: isNaN(num) ? Infinity : num
-    }
-  }).sort((a, b) => a._sortKey - b._sortKey)
+  return [...tournament.value.teams]
+    .map((t) => ({ ...t, _sortKey: parseRankOrder(t.rank) }))
+    .sort((a, b) => a._sortKey - b._sortKey)
 })
 
-function formatRankRange(item: RankSetItem): string {
-  return item.l === item.r ? `#${item.l}` : `#${item.l}~#${item.r}`
-}
-
-function podiumCardClass(rank: string): string {
-  if (rank === '#1') return 'team-detail-card--gold'
-  if (rank === '#2') return 'team-detail-card--silver'
-  if (rank === '#3') return 'team-detail-card--bronze'
-  return ''
-}
-
-function podiumRankClass(rank: string): string {
-  if (rank === '#1') return 'team-detail-rank--gold'
-  if (rank === '#2') return 'team-detail-rank--silver'
-  if (rank === '#3') return 'team-detail-rank--bronze'
-  return ''
+function goBack() {
+  const back = window.history.state?.back
+  if (typeof back === 'string' && back.startsWith('/tournaments/search')) {
+    router.back()
+  } else {
+    router.push('/tournaments/search')
+  }
 }
 
 async function loadTournament() {
+  const seq = ++loadSeq
   loading.value = true
   try {
     const id = Number(route.params.id)
     if (!id) {
-      loading.value = false
+      if (seq === loadSeq) tournament.value = null
       return
     }
     const [t] = await Promise.all([
       tournamentRepo.getById(id),
       loadPlayerNames()
     ])
+    if (seq !== loadSeq) return
     tournament.value = t ?? null
   } catch (err) {
+    if (seq !== loadSeq) return
     console.error('加载赛事详情失败:', err)
     tournament.value = null
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -202,19 +202,15 @@ watch(
   gap: 18px;
 }
 
-.detail-header {
-  margin-bottom: 0;
-}
-
 .tournament-card-detail {
   position: relative;
   overflow: hidden;
   background: var(--bg-card);
   border-radius: var(--radius-xl);
-  border: 1px solid var(--border-divider);
+  border: 1px solid var(--border-default);
   padding: 28px;
-  box-shadow: var(--shadow-card);
-  animation: rise-in 0.35s ease both;
+  box-shadow: var(--shadow-card), var(--surface-highlight);
+  animation: rise-in 0.28s ease both;
 }
 
 .tournament-card-detail::before {
@@ -245,8 +241,8 @@ watch(
 
 .tournament-name {
   font-size: var(--font-size-3xl);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-weight: 800;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
   margin: 0;
 }
@@ -255,7 +251,7 @@ watch(
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--brand-pink);
-  padding: 4px 12px;
+  padding: 3px 12px;
   background: var(--brand-pink-soft);
   border-radius: 999px;
   white-space: nowrap;
@@ -274,9 +270,9 @@ watch(
   padding: 4px 12px;
   font-size: var(--font-size-xs);
   font-weight: 600;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background: var(--bg-item);
-  border: 1px solid var(--border-divider);
+  border: 1px solid var(--border-default);
   border-radius: 999px;
   white-space: nowrap;
 }
@@ -292,20 +288,22 @@ watch(
 }
 
 .rank-set-label {
-  font-size: var(--font-size-sm);
-  font-weight: 600;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--text-muted);
-  margin-right: 2px;
+  margin-right: 4px;
 }
 
 .rank-set-chip {
-  padding: 3px 12px;
+  padding: 3px 11px;
   font-size: var(--font-size-xs);
   font-weight: 700;
-  font-family: var(--font-family-mono, ui-monospace, monospace);
+  font-family: var(--font-family-mono);
   color: var(--brand-purple);
   background: color-mix(in srgb, var(--brand-purple) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--brand-purple) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand-purple) 26%, transparent);
   border-radius: 999px;
 }
 
@@ -316,9 +314,11 @@ watch(
 }
 
 .section-title {
-  font-size: var(--font-size-base);
-  font-weight: 600;
-  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
   margin: 0;
 }
 
@@ -337,72 +337,66 @@ watch(
   border-radius: var(--radius-md);
   border: 1px solid var(--border-divider);
   border-left: 4px solid var(--border-default);
-  transition: border-color 0.15s, background 0.15s, transform 0.15s;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
 }
 
 .team-detail-card:hover {
   background: var(--bg-card);
+  border-color: var(--border-default);
   transform: translateX(2px);
   box-shadow: var(--shadow-card);
 }
 
-.team-detail-card--gold { border-left-color: var(--podium-gold-start); }
-.team-detail-card--silver { border-left-color: var(--podium-silver-end); }
-.team-detail-card--bronze { border-left-color: var(--podium-bronze-start); }
-
 .team-detail-rank {
   flex-shrink: 0;
-  min-width: 44px;
-  padding: 4px 10px;
+  min-width: 48px;
+  padding: 5px 10px;
   background: var(--bg-chip);
   border-radius: var(--radius-sm);
   text-align: center;
   font-weight: 700;
+  font-family: var(--font-family-mono);
   font-size: var(--font-size-sm);
   color: var(--text-muted);
-}
-
-.team-detail-rank--gold {
-  background: linear-gradient(135deg, var(--podium-gold-start), var(--podium-gold-end));
-  color: var(--podium-gold-text);
-}
-.team-detail-rank--silver {
-  background: linear-gradient(135deg, var(--podium-silver-start), var(--podium-silver-end));
-  color: var(--podium-silver-text);
-}
-.team-detail-rank--bronze {
-  background: linear-gradient(135deg, var(--podium-bronze-start), var(--podium-bronze-end));
-  color: var(--podium-bronze-text);
 }
 
 .team-detail-info {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
 .team-detail-name {
-  font-weight: 600;
+  font-weight: 700;
   font-size: var(--font-size-md);
   color: var(--text-primary);
 }
 
 .team-detail-members {
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.member-link {
+.member-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-divider);
   color: var(--text-secondary);
   text-decoration: none;
+  font-size: var(--font-size-xs);
   font-weight: 500;
-  transition: color 0.15s;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 
-.member-link:hover {
-  color: var(--border-focus);
-  text-decoration: underline;
+.member-chip:hover {
+  border-color: var(--brand-pink);
+  color: var(--brand-pink);
+  background: var(--brand-pink-soft);
 }
 
 .empty-section {
@@ -410,5 +404,14 @@ watch(
   text-align: center;
   color: var(--text-muted);
   font-size: var(--font-size-base);
+}
+
+@media (max-width: 640px) {
+  .tournament-card-detail {
+    padding: 20px 18px;
+  }
+  .tournament-name {
+    font-size: var(--font-size-2xl);
+  }
 }
 </style>

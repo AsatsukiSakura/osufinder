@@ -1,5 +1,19 @@
 <template>
   <div class="search-view">
+    <header class="view-hero">
+      <div class="view-hero__text">
+        <h2 class="view-hero__title">
+          <span>玩家资料库</span>
+          <span class="view-hero__badge">{{ totalCount }} 位</span>
+        </h2>
+        <p class="view-hero__sub">检索 UID、称呼、联系方式与事迹档案</p>
+      </div>
+      <router-link to="/players/add" class="btn btn-primary">
+        <AppIcon name="plus" :size="16" />
+        <span>新建玩家</span>
+      </router-link>
+    </header>
+
     <div class="search-header">
       <div class="search-bar">
         <AppIcon name="search" :size="18" class="search-icon" />
@@ -23,15 +37,11 @@
         <option value="nameAsc">名称 ↑</option>
         <option value="nameDesc">名称 ↓</option>
       </select>
-      <router-link to="/players/add" class="btn btn-primary btn-create">
-        <AppIcon name="plus" :size="16" />
-        <span>新建</span>
-      </router-link>
     </div>
 
     <div class="filter-row">
       <span class="filter-label">事迹等级</span>
-      <div class="level-filter">
+      <div class="level-filter" role="group" aria-label="事迹等级筛选">
         <button
           v-for="opt in levelOptions"
           :key="opt.value"
@@ -44,7 +54,6 @@
           {{ opt.label }}
         </button>
       </div>
-      <span class="result-count">共 {{ totalCount }} 条</span>
     </div>
 
     <div class="player-grid">
@@ -52,9 +61,9 @@
         <div v-for="n in 6" :key="n" class="skeleton-card"></div>
       </template>
       <div v-else-if="!players.length" class="empty-state">
-        <span class="empty-state__icon"><AppIcon :name="keyword || levelFilter !== 'all' ? 'search' : 'users'" :size="26" /></span>
+        <span class="empty-state__icon"><AppIcon :name="keyword || levelFilter !== 'all' ? 'search' : 'users'" :size="24" /></span>
         <span class="empty-state__title">{{ keyword || levelFilter !== 'all' ? '没有找到匹配的记录' : '还没有任何玩家记录' }}</span>
-        <span>{{ keyword || levelFilter !== 'all' ? '换个关键词或清除筛选试试' : '点击右上角「新建」添加第一位玩家' }}</span>
+        <span>{{ keyword || levelFilter !== 'all' ? '换个关键词或清除筛选试试' : '点击右上角「新建玩家」添加第一位玩家' }}</span>
       </div>
       <template v-else>
         <router-link
@@ -69,15 +78,18 @@
                 v-if="!failedAvatars.has(p.osuUid)"
                 class="card-avatar"
                 :src="'https://a.ppy.sh/' + p.osuUid"
-                :alt="primaryName(p)"
+                :alt="getPrimaryNickname(p)"
                 loading="lazy"
                 @error="onAvatarError(p.osuUid)"
               />
               <span v-else class="avatar-fallback-icon">{{ avatarInitial(p) }}</span>
             </div>
             <div class="card-top-info">
-              <span class="card-name">{{ primaryName(p) }}</span>
-              <span class="card-date">#{{ p.osuUid }} · {{ formatDate(p.updatedAt) }}</span>
+              <span class="card-name">{{ getPrimaryNickname(p) }}</span>
+              <span class="card-date">
+                <span class="card-uid-pill">#{{ p.osuUid }}</span>
+                <span>{{ formatDate(p.updatedAt) }}</span>
+              </span>
             </div>
           </div>
 
@@ -95,50 +107,39 @@
           </div>
 
           <div v-if="hasAnyContact(p)" class="card-contacts">
-            <div v-if="p.contacts?.qq?.length" class="contact-row">
-              <span class="contact-label">📮</span>
-              <span class="contact-val" v-for="v in p.contacts.qq" :key="v">{{ v }}</span>
-            </div>
-            <div v-if="p.contacts?.bili?.length" class="contact-row">
-              <span class="contact-label">📺</span>
-              <span class="contact-val" v-for="v in p.contacts.bili" :key="v">{{ v }}</span>
-            </div>
-            <div v-if="p.contacts?.discord?.length" class="contact-row">
-              <span class="contact-label">💬</span>
-              <span class="contact-val" v-for="v in p.contacts.discord" :key="v">{{ v }}</span>
-            </div>
-            <div v-if="p.contacts?.twitter?.length" class="contact-row">
-              <span class="contact-label">🐦</span>
-              <span class="contact-val" v-for="v in p.contacts.twitter" :key="v">{{ v }}</span>
-            </div>
+            <template v-for="field in CONTACT_FIELDS" :key="field.type">
+              <div v-if="p.contacts?.[field.type]?.length" class="contact-row">
+                <span class="contact-label" :title="field.label">
+                  <AppIcon :name="field.icon" :size="13" />
+                </span>
+                <span class="contact-val" v-for="v in p.contacts[field.type]" :key="v">{{ v }}</span>
+              </div>
+            </template>
           </div>
         </router-link>
       </template>
     </div>
 
-    <PaginationBar v-model:page="currentPage" :total-pages="totalPages" @update:page="loadPlayers" />
+    <PaginationBar v-model:page="currentPage" :total-pages="totalPages" @update:page="load" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { playersRepo } from '../db'
 import { formatDate } from '../utils/format'
-import { hasAnyContact } from '../utils/player'
+import { CONTACT_FIELDS, getPrimaryNickname, hasAnyContact } from '../utils/player'
+import { useSearchList } from '../composables/useSearchList'
 import AppIcon from '../components/AppIcon.vue'
 import PaginationBar from '../components/PaginationBar.vue'
 import type { Player, Level } from '../types'
 
-const keyword = ref('')
-const sortBy = ref('updatedDesc')
-const searchInputRef = ref<HTMLInputElement | null>(null)
+const route = useRoute()
+const router = useRouter()
+
 const levelFilter = ref<'all' | Level>('all')
-const players = ref<Player[]>([])
-const loading = ref(false)
 const failedAvatars = ref<Set<number>>(new Set())
-const currentPage = ref(1)
-const pageSize = 18
-const totalCount = ref(0)
 
 const levelOptions = [
   { value: 'all' as const, label: '全部' },
@@ -147,134 +148,84 @@ const levelOptions = [
   { value: 'red' as const, label: '红色' }
 ]
 
-const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / pageSize)))
-
-function sortPlayers(list: Player[]): Player[] {
+function sortPlayers(list: Player[], sortMode: string): Player[] {
   const sorted = [...list]
-  if (sortBy.value === 'updatedDesc') {
+  if (sortMode === 'updatedDesc') {
     return sorted.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
   }
   sorted.sort((a, b) => {
     let cmp = 0
-    if (sortBy.value === 'uidAsc' || sortBy.value === 'uidDesc') {
+    if (sortMode === 'uidAsc' || sortMode === 'uidDesc') {
       const va = Number(a.osuUid) || 0
       const vb = Number(b.osuUid) || 0
       cmp = va - vb
     } else {
-      const na = (a.nicknames?.[a.primaryNickIndex ?? 0] || a.nicknames?.[0] || '#' + a.osuUid).toLowerCase()
-      const nb = (b.nicknames?.[b.primaryNickIndex ?? 0] || b.nicknames?.[0] || '#' + b.osuUid).toLowerCase()
+      const na = getPrimaryNickname(a).toLowerCase()
+      const nb = getPrimaryNickname(b).toLowerCase()
       cmp = na.localeCompare(nb, 'zh')
     }
-    return sortBy.value.endsWith('Desc') ? -cmp : cmp
+    return sortMode.endsWith('Desc') ? -cmp : cmp
   })
   return sorted
 }
 
-async function loadPlayers() {
-  loading.value = true
-  failedAvatars.value = new Set()
-  try {
-    const all = await playersRepo.search(keyword.value)
-    const filtered = levelFilter.value === 'all'
+const {
+  keyword,
+  sortBy,
+  searchInputRef,
+  items: players,
+  loading,
+  currentPage,
+  totalCount,
+  totalPages,
+  load,
+  resetAndLoad,
+  onSearchInput,
+  onSortChange,
+  clearSearch
+} = useSearchList<Player>({
+  defaultSort: 'updatedDesc',
+  fetcher: (kw) => playersRepo.search(kw),
+  filter: (all) =>
+    levelFilter.value === 'all'
       ? all
-      : all.filter((p) => (p.records || []).some((r) => r.level === levelFilter.value))
-    const sorted = sortPlayers(filtered)
-    totalCount.value = sorted.length
-    if (currentPage.value > totalPages.value) currentPage.value = totalPages.value
-    const start = (currentPage.value - 1) * pageSize
-    players.value = sorted.slice(start, start + pageSize)
-  } catch (err) {
+      : all.filter((p) => (p.records || []).some((r) => r.level === levelFilter.value)),
+  sort: sortPlayers,
+  querySync: {
+    route,
+    router,
+    validSorts: ['updatedDesc', 'uidAsc', 'uidDesc', 'nameAsc', 'nameDesc'],
+    extra: (): Record<string, string> => (levelFilter.value !== 'all' ? { level: levelFilter.value } : {}),
+    restoreExtra: (q) => {
+      if (q.level === 'green' || q.level === 'yellow' || q.level === 'red') {
+        levelFilter.value = q.level
+      }
+    }
+  },
+  onBeforeLoad: () => {
+    failedAvatars.value = new Set()
+  },
+  onError: (err) => {
     console.error('加载玩家列表失败:', err)
-    players.value = []
-    totalCount.value = 0
-  } finally {
-    loading.value = false
   }
-}
-
-let searchTimer: ReturnType<typeof setTimeout> | null = null
-function onSearchInput() {
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => {
-    currentPage.value = 1
-    loadPlayers()
-  }, 280)
-}
-
-function onSortChange() {
-  currentPage.value = 1
-  loadPlayers()
-}
+})
 
 function setLevelFilter(value: 'all' | Level) {
   levelFilter.value = value
-  currentPage.value = 1
-  loadPlayers()
-}
-
-function clearSearch() {
-  keyword.value = ''
-  currentPage.value = 1
-  loadPlayers()
-}
-
-function primaryName(p: Player): string {
-  return p.nicknames?.[p.primaryNickIndex ?? 0] || p.nicknames?.[0] || '#' + p.osuUid
+  resetAndLoad()
 }
 
 function avatarInitial(p: Player): string {
-  const name = primaryName(p)
+  const name = getPrimaryNickname(p)
   return name ? name[0].toUpperCase() : p.osuUid ? String(p.osuUid)[0] : '?'
 }
 
 function onAvatarError(uid: number) {
   failedAvatars.value.add(uid)
 }
-
-// 每次进入此路由都会重新 mount（无 KeepAlive），onMounted 即触发
-function onGlobalKeydown(e: KeyboardEvent) {
-  const target = e.target as HTMLElement | null
-  const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-  if (e.key === '/' && !typing) {
-    e.preventDefault()
-    searchInputRef.value?.focus()
-  }
-}
-
-onMounted(() => {
-  loadPlayers()
-  window.addEventListener('keydown', onGlobalKeydown)
-})
-
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onGlobalKeydown)
-})
 </script>
 
 <style scoped>
-.search-view {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.search-header {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.search-bar {
-  flex: 1;
-  min-width: 200px;
-}
-
-.search-icon {
-  color: var(--text-muted);
-}
-
 .search-kbd {
   flex-shrink: 0;
   padding: 1px 7px;
@@ -283,13 +234,13 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--text-faint);
   background: var(--bg-item);
-  border: 1px solid var(--border-divider);
+  border: 1px solid var(--border-default);
   border-radius: 5px;
 }
 
 .search-clear {
   display: inline-flex;
-  padding: 2px;
+  padding: 3px;
   color: var(--text-muted);
   border-radius: 50%;
   transition: color 0.15s, background 0.15s;
@@ -297,30 +248,20 @@ onBeforeUnmount(() => {
 
 .search-clear:hover {
   color: var(--text-primary);
-  background: var(--bg-item);
-}
-
-.btn-create {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  box-shadow: var(--shadow-primary);
+  background: var(--bg-item-hover);
 }
 
 /* ---- 等级筛选 ---- */
 .filter-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 0 2px;
 }
 
 .filter-label {
   font-size: var(--font-size-xs);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--text-faint);
 }
 
@@ -334,12 +275,13 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
+  padding: 5px 13px;
   border-radius: 999px;
   border: 1px solid var(--border-default);
   background: var(--bg-card);
   color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
   font-family: inherit;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -347,32 +289,25 @@ onBeforeUnmount(() => {
 
 .level-chip:hover {
   border-color: var(--border-focus);
-  color: var(--text-secondary);
-  transform: translateY(-1px);
+  color: var(--text-primary);
 }
 
 .level-chip.active {
   color: var(--text-primary);
-  border-color: var(--border-focus);
+  border-color: var(--brand-pink);
   background: var(--gradient-primary-soft);
   font-weight: 600;
 }
 
 .level-chip__dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
 }
 
 .level-chip--green .level-chip__dot { background: var(--color-level-green); }
 .level-chip--yellow .level-chip__dot { background: var(--color-level-yellow); }
 .level-chip--red .level-chip__dot { background: var(--color-level-red); }
-
-.result-count {
-  margin-left: auto;
-  font-size: var(--font-size-xs);
-  color: var(--text-faint);
-}
 
 /* ---- 卡片 ---- */
 .player-card {
@@ -390,8 +325,8 @@ onBeforeUnmount(() => {
 
 .card-avatar-wrap {
   position: relative;
-  width: 50px;
-  height: 50px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   overflow: hidden;
   background: var(--gradient-primary);
@@ -400,7 +335,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 3px var(--border-default);
-  transition: box-shadow 0.2s ease;
+  transition: box-shadow 0.18s ease;
 }
 
 .player-card:hover .card-avatar-wrap {
@@ -417,13 +352,13 @@ onBeforeUnmount(() => {
 .avatar-fallback-icon {
   font-size: 18px;
   font-weight: 700;
-  color: #fff;
+  color: #ffffff;
 }
 
 .card-top-info {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   flex: 1;
   min-width: 0;
 }
@@ -432,34 +367,28 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-md);
   font-weight: 700;
   color: var(--text-primary);
-  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .card-date {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: var(--font-size-tiny);
   color: var(--text-faint);
-  text-align: left;
   font-family: var(--font-family-mono);
+}
+
+.card-uid-pill {
+  color: var(--text-muted);
+  font-weight: 600;
 }
 
 .record-more {
   font-size: var(--font-size-xs);
   color: var(--text-faint);
   padding-left: 4px;
-}
-
-@media (max-width: 640px) {
-  .btn-create span {
-    display: none;
-  }
-  .btn-create {
-    padding: 10px 12px;
-  }
-  .result-count {
-    margin-left: 0;
-  }
 }
 </style>

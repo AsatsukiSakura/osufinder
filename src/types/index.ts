@@ -60,6 +60,7 @@ export interface Tournament {
 export interface ApiConfig {
   clientId: string
   clientSecret: string
+  proxyBase?: string
 }
 
 export interface OsuUser {
@@ -75,6 +76,7 @@ export interface OsuUser {
 export interface ExportData {
   schemaVersion: number
   app: string
+  kind?: string
   exportedAt: number
   exportMode?: string
   playerCount?: number

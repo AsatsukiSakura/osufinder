@@ -104,7 +104,7 @@ function go(target: number) {
 
 .page-btn.active {
   background: var(--gradient-primary);
-  color: #fff;
+  color: var(--text-on-primary);
   border-color: transparent;
   box-shadow: var(--shadow-primary);
 }

@@ -1,7 +1,10 @@
 <template>
-  <div>
+  <div class="tutorial-view">
     <header class="page-header">
-      <h2 class="page-title">📖 使用教程</h2>
+      <h2 class="page-title">
+        <AppIcon name="book" :size="24" />
+        <span>使用教程</span>
+      </h2>
       <p class="page-subtitle">快速上手 osu!Finder 的基本功能</p>
     </header>
 
@@ -10,7 +13,7 @@
         <div class="tutorial-header">
           <div class="tutorial-step">1</div>
           <div>
-            <h3>🔍 搜索玩家</h3>
+            <h3 class="tutorial-heading"><AppIcon name="search" :size="18" /> 搜索玩家</h3>
             <p class="muted">通过 osu! UID、昵称、联系方式或事迹内容快速查找</p>
           </div>
         </div>
@@ -27,7 +30,7 @@
         <div class="tutorial-header">
           <div class="tutorial-step">2</div>
           <div>
-            <h3>➕ 添加玩家</h3>
+            <h3 class="tutorial-heading"><AppIcon name="user-plus" :size="18" /> 添加玩家</h3>
             <p class="muted">新建一位玩家的档案</p>
           </div>
         </div>
@@ -45,7 +48,7 @@
         <div class="tutorial-header">
           <div class="tutorial-step">3</div>
           <div>
-            <h3>👤 编辑与查看详情</h3>
+            <h3 class="tutorial-heading"><AppIcon name="user" :size="18" /> 编辑与查看详情</h3>
             <p class="muted">查看玩家完整信息，修改、删除或新增事迹</p>
           </div>
         </div>
@@ -63,7 +66,7 @@
         <div class="tutorial-header">
           <div class="tutorial-step">4</div>
           <div>
-            <h3>🏆 赛事管理</h3>
+            <h3 class="tutorial-heading"><AppIcon name="trophy" :size="18" /> 赛事管理</h3>
             <p class="muted">创建赛事、管理队伍、设置名次</p>
           </div>
         </div>
@@ -97,7 +100,7 @@
         <div class="tutorial-header">
           <div class="tutorial-step">5</div>
           <div>
-            <h3>💾 数据导入与导出</h3>
+            <h3 class="tutorial-heading"><AppIcon name="save" :size="18" /> 数据导入与导出</h3>
             <p class="muted">在不同设备之间同步或备份你的数据</p>
           </div>
         </div>
@@ -120,7 +123,7 @@
         <div class="tutorial-header">
           <div class="tutorial-step">6</div>
           <div>
-            <h3>🎨 主题切换与界面</h3>
+            <h3 class="tutorial-heading"><AppIcon name="palette" :size="18" /> 主题切换与界面</h3>
             <p class="muted">浅色 / 深色外观，响应式布局</p>
           </div>
         </div>
@@ -136,7 +139,7 @@
         <div class="tutorial-header">
           <div class="tutorial-step">7</div>
           <div>
-            <h3>⚠️ 注意事项</h3>
+            <h3 class="tutorial-heading"><AppIcon name="alert" :size="18" /> 注意事项</h3>
             <p class="muted">数据安全与使用提示</p>
           </div>
         </div>
@@ -153,9 +156,15 @@
 </template>
 
 <script setup lang="ts">
+import AppIcon from '../components/AppIcon.vue'
 </script>
 
 <style scoped>
+.tutorial-view {
+  max-width: 900px;
+  margin: 0 auto;
+}
+
 .tutorial-grid {
   display: flex;
   flex-direction: column;
@@ -165,8 +174,9 @@
 .tutorial-card {
   background: var(--bg-card);
   border: 1px solid var(--border-default);
-  border-radius: 12px;
-  padding: 20px;
+  border-radius: var(--radius-lg);
+  padding: 22px 24px;
+  box-shadow: var(--shadow-card), var(--surface-highlight);
 }
 
 .tutorial-header {
@@ -181,16 +191,21 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--btn-primary-start) 0%, var(--btn-primary-end) 100%);
+  background: var(--gradient-primary);
   color: var(--text-on-primary);
   font-weight: 700;
+  font-family: var(--font-family-mono);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
+  box-shadow: var(--shadow-primary);
 }
 
-.tutorial-header h3 {
+.tutorial-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 0 4px 0;
   font-size: var(--font-size-lg);
   color: var(--text-primary);

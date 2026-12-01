@@ -20,7 +20,11 @@
             @click="changeTheme('light')"
           >
             <div class="theme-preview theme-preview--light">
-              <span class="swatch"></span>
+              <span class="wire-sidebar"></span>
+              <span class="wire-main">
+                <span class="wire-bar"></span>
+                <span class="wire-card"></span>
+              </span>
             </div>
             <span class="theme-option-label"><AppIcon name="sun" :size="14" /> 浅色</span>
           </button>
@@ -32,7 +36,11 @@
             @click="changeTheme('dark')"
           >
             <div class="theme-preview theme-preview--dark">
-              <span class="swatch"></span>
+              <span class="wire-sidebar"></span>
+              <span class="wire-main">
+                <span class="wire-bar"></span>
+                <span class="wire-card"></span>
+              </span>
             </div>
             <span class="theme-option-label"><AppIcon name="moon" :size="14" /> 深色</span>
           </button>
@@ -44,7 +52,7 @@
             @click="changeTheme('system')"
           >
             <div class="theme-preview theme-preview--system">
-              <span class="swatch"></span>
+              <span class="wire-split-accent"></span>
             </div>
             <span class="theme-option-label"><AppIcon name="monitor" :size="14" /> 跟随系统</span>
           </button>
@@ -65,6 +73,10 @@
           <div class="field-group">
             <label class="field-label">Client Secret</label>
             <input v-model="apiClientSecret" type="password" class="input" placeholder="输入 osu! OAuth Client Secret" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">反向代理地址（可选）</label>
+            <input v-model="apiProxyBase" class="input" placeholder="如 https://proxy.example.com，留空使用同域代理" />
           </div>
           <div class="api-actions">
             <button type="button" class="btn btn-primary" @click="saveApiConfig" :disabled="apiSaving">
@@ -218,7 +230,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { playersRepo, tournamentRepo } from '../db'
+import { importBackup, playersRepo, tournamentRepo } from '../db'
 import { showToast } from '../composables/useToast'
 import { confirmAction } from '../composables/useDialog'
 import { useTheme, type ThemeMode } from '../composables/useTheme'
@@ -234,6 +246,7 @@ const { mode, setTheme: applyThemeMode } = useTheme()
 // osu! API 凭证
 const apiClientId = ref('')
 const apiClientSecret = ref('')
+const apiProxyBase = ref('')
 const apiSaving = ref(false)
 const hasApiConfig = ref(false)
 
@@ -253,6 +266,7 @@ function loadApiConfig() {
   if (config) {
     apiClientId.value = config.clientId || ''
     apiClientSecret.value = config.clientSecret || ''
+    apiProxyBase.value = config.proxyBase || ''
     hasApiConfig.value = true
   }
 }
@@ -260,18 +274,24 @@ function loadApiConfig() {
 async function saveApiConfig() {
   const id = apiClientId.value.trim()
   const secret = apiClientSecret.value.trim()
+  const proxyBase = apiProxyBase.value.trim().replace(/\/+$/, '')
   if (!id || !secret) {
     showToast('请填写 Client ID 和 Client Secret', 'error')
     return
   }
   apiSaving.value = true
   try {
-    const ok = await verifyCredentials(id, secret)
+    const ok = await verifyCredentials(id, secret, proxyBase)
     if (!ok) {
       showToast('凭证验证失败，请检查是否正确', 'error')
       return
     }
-    setApiConfig({ clientId: id, clientSecret: secret })
+    setApiConfig({
+      clientId: id,
+      clientSecret: secret,
+      ...(proxyBase ? { proxyBase } : {})
+    })
+    apiProxyBase.value = proxyBase
     hasApiConfig.value = true
     showToast('API 凭证保存成功', 'success')
   } catch {
@@ -285,6 +305,7 @@ function clearApiConfig() {
   removeApiConfig()
   apiClientId.value = ''
   apiClientSecret.value = ''
+  apiProxyBase.value = ''
   hasApiConfig.value = false
   showToast('API 凭证已清除', 'success')
 }
@@ -392,6 +413,7 @@ async function handleBackupExport() {
     }
     downloadJson(
       {
+        schemaVersion: 1,
         app: 'osufinder',
         kind: 'backup',
         exportedAt: Date.now(),
@@ -475,14 +497,13 @@ async function handleImportBackup(event: Event) {
       confirmText: '恢复'
     })
     if (!ok) return
+    const { playerResult, tournamentResult } = await importBackup(data)
     const parts: string[] = []
-    if (hasPlayers) {
-      const r = await playersRepo.importData(data)
-      parts.push(`玩家新增 ${r.added} / 合并 ${r.merged}`)
+    if (playerResult) {
+      parts.push(`玩家新增 ${playerResult.added} / 合并 ${playerResult.merged}`)
     }
-    if (hasTournaments) {
-      const r = await tournamentRepo.importData(data)
-      parts.push(`赛事新增 ${r.added} / 合并 ${r.merged}`)
+    if (tournamentResult) {
+      parts.push(`赛事新增 ${tournamentResult.added} / 合并 ${tournamentResult.merged}`)
     }
     await refreshStats()
     showToast('恢复完成：' + parts.join('，'), 'success')
@@ -529,21 +550,27 @@ function formatBytes(bytes: number): string {
 
 .theme-options {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .theme-options {
+    grid-template-columns: 1fr;
+  }
 }
 
 .theme-option {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
+  padding: 10px;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   background: var(--bg-item);
   cursor: pointer;
   font-family: inherit;
-  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
 }
 
 .theme-option:hover {
@@ -557,32 +584,69 @@ function formatBytes(bytes: number): string {
 }
 
 .theme-preview {
-  height: 56px;
+  position: relative;
+  height: 60px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-divider);
+  border: 1px solid var(--border-default);
   display: flex;
-  align-items: flex-end;
-  padding: 8px;
+  gap: 6px;
+  padding: 7px;
+  overflow: hidden;
 }
 
-.theme-preview .swatch {
-  display: block;
-  width: 28px;
-  height: 16px;
-  border-radius: 5px;
+.wire-sidebar {
+  width: 18px;
+  height: 100%;
+  border-radius: 4px;
+}
+
+.wire-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wire-bar {
+  width: 56%;
+  height: 7px;
+  border-radius: 999px;
   background: var(--gradient-primary);
 }
 
+.wire-card {
+  flex: 1;
+  border-radius: 5px;
+}
+
 .theme-preview--light {
-  background: linear-gradient(160deg, #ffffff 0%, #f1f2f9 100%);
+  background: #f5f6fa;
+}
+.theme-preview--light .wire-sidebar,
+.theme-preview--light .wire-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
 }
 
 .theme-preview--dark {
-  background: linear-gradient(160deg, #1c1d29 0%, #111219 100%);
+  background: #0b0c10;
+}
+.theme-preview--dark .wire-sidebar,
+.theme-preview--dark .wire-card {
+  background: #151822;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .theme-preview--system {
-  background: linear-gradient(135deg, #ffffff 0% 50%, #17181f 50% 100%);
+  background: linear-gradient(135deg, #f5f6fa 0% 50%, #0b0c10 50% 100%);
+  align-items: flex-end;
+}
+
+.wire-split-accent {
+  width: 28px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--gradient-primary);
 }
 
 .theme-option-label {

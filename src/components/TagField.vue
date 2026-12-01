@@ -1,7 +1,8 @@
 <template>
   <div class="field-group">
-    <label class="field-label">
-      {{ label }}
+    <label class="field-label field-label--icon">
+      <AppIcon v-if="icon" :name="icon" :size="15" />
+      <span>{{ label }}</span>
       <span v-if="hint" class="hint muted">{{ hint }}</span>
     </label>
     <div class="tag-wrapper">
@@ -15,6 +16,7 @@
         :class="{ 'tag-input--error': dupFlash }"
         :placeholder="placeholder"
         @keydown.enter.prevent="add"
+        @blur="add"
       />
     </div>
   </div>
@@ -22,15 +24,18 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import AppIcon from './AppIcon.vue'
 
 const props = withDefaults(defineProps<{
   modelValue?: string[]
   label: string
+  icon?: string
   placeholder?: string
   hint?: string
 }>(), {
   modelValue: () => [],
-  placeholder: '回车添加多个',
+  icon: '',
+  placeholder: '回车或失焦添加',
   hint: ''
 })
 
@@ -44,13 +49,15 @@ const dupFlash = ref(false)
 
 function add() {
   const val = inputText.value.trim()
-  const current = items.value
-  if (!val || current.includes(val)) {
+  if (!val) {
     inputText.value = ''
-    if (current.includes(val)) {
-      dupFlash.value = true
-      setTimeout(() => { dupFlash.value = false }, 600)
-    }
+    return
+  }
+  const current = items.value
+  if (current.includes(val)) {
+    inputText.value = ''
+    dupFlash.value = true
+    setTimeout(() => { dupFlash.value = false }, 600)
     return
   }
   emit('update:modelValue', [...current, val])
@@ -64,3 +71,11 @@ function remove(index: number) {
   emit('update:modelValue', arr)
 }
 </script>
+
+<style scoped>
+.field-label--icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+</style>

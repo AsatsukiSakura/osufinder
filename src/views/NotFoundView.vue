@@ -50,7 +50,7 @@ function goBack() {
   background: var(--bg-card);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-pop);
+  box-shadow: var(--shadow-pop), var(--surface-highlight);
 }
 
 .not-found-icon {

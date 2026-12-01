@@ -1,8 +1,8 @@
 <template>
   <EditorShell
     :is-edit="isEdit"
-    edit-label="编辑玩家"
-    add-label="添加玩家"
+    edit-label="编辑玩家档案"
+    add-label="添加玩家档案"
     :last-updated="lastUpdated"
     @save="handleSave"
     @delete="() => remove(form.osuUid)"
@@ -11,79 +11,98 @@
       <slot name="actions" />
     </template>
 
-    <!-- osu UID -->
-    <div class="field-group">
-      <label class="field-label">osu UID <span class="required">*</span></label>
-      <div class="uid-row">
-        <input
-          :value="form.osuUidInput"
-          @input="onOsuUidInput"
-          class="input uid-input"
-          placeholder="请输入 osu 用户 ID"
-          :disabled="isEdit"
+    <section class="editor-section">
+      <div class="editor-section__title">基础身份</div>
+
+      <!-- osu UID -->
+      <div class="field-group">
+        <label class="field-label">osu UID <span class="required">*</span></label>
+        <div class="uid-row">
+          <input
+            :value="form.osuUidInput"
+            @input="onOsuUidInput"
+            class="input uid-input"
+            placeholder="请输入 osu 用户 ID"
+            :disabled="isEdit"
+          />
+          <button
+            v-if="!isEdit"
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="fetchingOsu || !form.osuUidInput"
+            @click="fetchOsuPlayer"
+          >
+            {{ fetchingOsu ? '获取中...' : '从 osu! 获取' }}
+          </button>
+        </div>
+        <p v-if="isEdit" class="hint muted">UID 为主键标识，创建后不可修改</p>
+      </div>
+
+      <!-- 反向搜索：通过用户名查 UID -->
+      <div v-if="!isEdit" class="field-group">
+        <label class="field-label">通过 osu! 用户名反查 UID</label>
+        <div class="uid-row">
+          <input
+            v-model="usernameSearch"
+            class="input uid-input"
+            placeholder="输入 osu! 用户名，如 peppy"
+            @keydown.enter.prevent="searchByUsername"
+          />
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="searchingUsername || !usernameSearch.trim()"
+            @click="searchByUsername"
+          >
+            {{ searchingUsername ? '搜索中...' : '搜索' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 个人称呼 -->
+      <div class="field-group">
+        <label class="field-label">个人称呼 <span class="hint muted">(点击标签设为主显示名)</span></label>
+        <div class="tag-wrapper">
+          <span
+            v-for="(n, i) in form.nicknames"
+            :key="'n' + i"
+            class="tag-chip"
+            :class="{ 'tag-chip--primary': form.primaryNickIndex === i }"
+            @click="togglePrimary(i)"
+            :title="form.primaryNickIndex === i ? '当前主显示名，点击取消' : '点击设为主显示名'"
+          >
+            {{ n }}<button type="button" class="icon-btn tag-remove" @click.stop="removeNickname(i)">×</button>
+          </span>
+          <input
+            v-model="nickInput"
+            class="tag-input"
+            placeholder="回车或失焦添加"
+            @keydown.enter.prevent="addNickname"
+            @blur="addNickname"
+          />
+        </div>
+      </div>
+    </section>
+
+    <section class="editor-section">
+      <div class="editor-section__title">联系方式</div>
+      <div class="contacts-form-grid">
+        <TagField
+          v-for="field in CONTACT_FIELDS"
+          :key="field.type"
+          v-model="form.contacts[field.type]"
+          :label="field.editorLabel"
+          :icon="field.icon"
         />
-        <button
-          v-if="!isEdit"
-          type="button"
-          class="btn btn-secondary btn-sm"
-          :disabled="fetchingOsu || !form.osuUidInput"
-          @click="fetchOsuPlayer"
-        >
-          {{ fetchingOsu ? '获取中...' : '从 osu! 获取' }}
-        </button>
       </div>
-      <p v-if="isEdit" class="hint muted">创建后不可修改</p>
-    </div>
+    </section>
 
-    <!-- 反向搜索：通过用户名查 UID -->
-    <div v-if="!isEdit" class="field-group">
-      <label class="field-label">通过 osu! 用户名反查 UID</label>
-      <div class="uid-row">
-        <input
-          v-model="usernameSearch"
-          class="input uid-input"
-          placeholder="输入 osu! 用户名，如 peppy"
-          @keydown.enter="searchByUsername"
-        />
-        <button
-          type="button"
-          class="btn btn-secondary btn-sm"
-          :disabled="searchingUsername || !usernameSearch.trim()"
-          @click="searchByUsername"
-        >
-          {{ searchingUsername ? '搜索中...' : '搜索' }}
-        </button>
-      </div>
-    </div>
-
-    <!-- 个人称呼 -->
-    <div class="field-group">
-      <label class="field-label">个人称呼 <span class="hint muted">(点击标签设为主显示名)</span></label>
-      <div class="tag-wrapper">
-        <span
-          v-for="(n, i) in form.nicknames"
-          :key="'n' + i"
-          class="tag-chip"
-          :class="{ 'tag-chip--primary': form.primaryNickIndex === i }"
-          @click="togglePrimary(i)"
-          :title="form.primaryNickIndex === i ? '当前主显示名，点击取消' : '点击设为主显示名'"
-        >
-          {{ n }}<button type="button" class="icon-btn tag-remove" @click.stop="removeNickname(i)">×</button>
-        </span> 
-        <input v-model="nickInput" class="tag-input" placeholder="回车添加多个" @keydown.enter.prevent="addNickname" />
-      </div>
-    </div>
-
-    <!-- 联系方式 -->
-    <TagField v-model="form.contacts.qq" label="📮 QQ号" />
-    <TagField v-model="form.contacts.bili" label="📺 B站UID" />
-    <TagField v-model="form.contacts.discord" label="💬 Discord" />
-    <TagField v-model="form.contacts.twitter" label="🐦 推特" />
-
-    <!-- 记录 -->
-    <div class="field-group">
+    <section class="editor-section">
       <div class="records-label-row">
-        <label class="field-label">📋 记录</label>
+        <label class="field-label field-label--icon">
+          <AppIcon name="clipboard" :size="15" />
+          <span>事迹记录</span>
+        </label>
         <button type="button" class="btn-add-record" @click="addRecord">+ 添加记录</button>
       </div>
 
@@ -111,17 +130,19 @@
           @keydown.enter.prevent="confirmNewRecord"
         ></textarea>
       </div>
-    </div>
+    </section>
   </EditorShell>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { playersRepo } from '../db'
+import { reactive, ref, watch } from 'vue'
+import { playersRepo, tournamentRepo, type PlayerCreateInput, type PlayerUpdateInput } from '../db'
 import { useEditor } from '../composables/useEditor'
 import { useEntityCrud } from '../composables/useEntityCrud'
 import { showToast } from '../composables/useToast'
 import { fetchOsuUser, fetchOsuUserByName } from '../api/osu'
+import { CONTACT_FIELDS } from '../utils/player'
+import AppIcon from './AppIcon.vue'
 import EditorShell from './EditorShell.vue'
 import TagField from './TagField.vue'
 import LevelPicker from './LevelPicker.vue'
@@ -133,13 +154,25 @@ const emit = defineEmits<{
   (e: 'deleted'): void
 }>()
 
-const { isEdit, lastUpdated } = useEditor(props.player)
+const { isEdit, lastUpdated, refreshLastUpdated } = useEditor(() => props.player)
 
-const { save, remove } = useEntityCrud(playersRepo, {
-  isEdit, emit, label: '这位玩家'
+async function buildDeleteMessage(uid: number): Promise<string> {
+  const referenced = await tournamentRepo.findByPlayerOsuUid(uid)
+  if (referenced.length === 0) {
+    return '确定要删除这位玩家吗？此操作不可撤销。'
+  }
+  const sample = referenced.slice(0, 2).map((t) => `「${t.name}」`).join('、')
+  return `该玩家仍在 ${referenced.length} 场赛事（如${sample}）中被引用，删除后对应队员将仅显示 UID。确定要删除吗？`
+}
+
+const { save, remove } = useEntityCrud<PlayerCreateInput, PlayerUpdateInput, number>(playersRepo, {
+  isEdit,
+  emit,
+  label: '这位玩家',
+  refreshLastUpdated,
+  getDeleteMessage: buildDeleteMessage
 })
 
-// 表单数据
 const form = reactive<{
   osuUid: number | null
   osuUidInput: string
@@ -148,33 +181,49 @@ const form = reactive<{
   contacts: PlayerContacts
   records: PlayerRecord[]
 }>({
-  osuUid: props.player?.osuUid ?? null,
-  osuUidInput: props.player ? String(props.player.osuUid) : '',
+  osuUid: null,
+  osuUidInput: '',
   nicknames: [],
   primaryNickIndex: 0,
   contacts: { qq: [], bili: [], discord: [], twitter: [] },
   records: []
 })
 
-if (props.player) {
-  const player = props.player
-  form.nicknames = [...(player.nicknames || [])]
-  form.primaryNickIndex = player.primaryNickIndex ?? 0
+const nickInput = ref('')
+const showNewRecord = ref(false)
+const newRecordText = ref('')
+const newRecordLevel = ref<Level>('green')
+
+function syncFromProps(player: Player | null | undefined) {
+  form.osuUid = player?.osuUid ?? null
+  form.osuUidInput = player ? String(player.osuUid) : ''
+  form.nicknames = [...(player?.nicknames || [])]
+  form.primaryNickIndex = player?.primaryNickIndex ?? 0
   form.contacts = {
-    qq: [...(player.contacts?.qq || [])],
-    bili: [...(player.contacts?.bili || [])],
-    discord: [...(player.contacts?.discord || [])],
-    twitter: [...(player.contacts?.twitter || [])]
+    qq: [...(player?.contacts?.qq || [])],
+    bili: [...(player?.contacts?.bili || [])],
+    discord: [...(player?.contacts?.discord || [])],
+    twitter: [...(player?.contacts?.twitter || [])]
   }
-  form.records = (player.records || []).map(r => ({ ...r }))
+  form.records = (player?.records || []).map((r) => ({ ...r }))
+  nickInput.value = ''
+  showNewRecord.value = false
+  newRecordText.value = ''
+  newRecordLevel.value = 'green'
 }
 
+watch(() => props.player, syncFromProps, { immediate: true })
+
 // ---- 昵称 ----
-const nickInput = ref('')
 function addNickname() {
   const val = nickInput.value.trim()
-  if (!val || form.nicknames.includes(val)) return
-  form.nicknames.push(val)
+  if (!val) {
+    nickInput.value = ''
+    return
+  }
+  if (!form.nicknames.includes(val)) {
+    form.nicknames.push(val)
+  }
   nickInput.value = ''
 }
 function removeNickname(index: number) {
@@ -209,7 +258,6 @@ async function fetchOsuPlayer() {
       showToast('未找到该 UID 对应的 osu! 玩家', 'error')
       return
     }
-    // 如果还没有昵称，自动填入 osu! 用户名
     if (form.nicknames.length === 0 && user.username) {
       form.nicknames.push(user.username)
     }
@@ -235,9 +283,7 @@ async function searchByUsername() {
       showToast(`未找到 osu! 玩家: ${name}`, 'error')
       return
     }
-    // 自动填入 UID
     form.osuUidInput = String(user.id)
-    // 如果还没有昵称，自动填入用户名
     if (form.nicknames.length === 0 && user.username) {
       form.nicknames.push(user.username)
     }
@@ -250,10 +296,6 @@ async function searchByUsername() {
 }
 
 // ---- 记录 ----
-const showNewRecord = ref(false)
-const newRecordText = ref('')
-const newRecordLevel = ref<Level>('green')
-
 function addRecord() { showNewRecord.value = true; newRecordText.value = ''; newRecordLevel.value = 'green' }
 function cancelNewRecord() { showNewRecord.value = false; newRecordText.value = '' }
 function confirmNewRecord() {
@@ -265,7 +307,8 @@ function confirmNewRecord() {
 function removeRecord(index: number) { form.records.splice(index, 1) }
 
 // ---- 保存 / 删除 ----
-function buildData() {
+function buildData(): PlayerUpdateInput {
+  addNickname()
   return {
     nicknames: JSON.parse(JSON.stringify(form.nicknames)),
     primaryNickIndex: form.primaryNickIndex,
@@ -274,15 +317,22 @@ function buildData() {
   }
 }
 
+function buildCreateData(): PlayerCreateInput {
+  return {
+    osuUid: Number(form.osuUidInput),
+    ...buildData()
+  }
+}
+
 async function handleSave() {
   await save({
     buildData,
+    buildCreateData,
     validate() {
       if (!form.osuUidInput) return '请填写 osu UID'
       const uid = Number(form.osuUidInput)
       if (!uid || uid < 1) return 'osu UID 必须是正整数'
     },
-    beforeCreate(data) { data.osuUid = Number(form.osuUidInput) },
     id: form.osuUid,
     onError(err) {
       const e = err as { message?: string; name?: string }
@@ -296,3 +346,44 @@ async function handleSave() {
   })
 }
 </script>
+
+<style scoped>
+.editor-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border-divider);
+}
+
+.editor-section:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.editor-section__title {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.contacts-form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 640px) {
+  .contacts-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.field-label--icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+</style>
